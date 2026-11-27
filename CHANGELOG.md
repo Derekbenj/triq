@@ -2,6 +2,12 @@
 
 ## Not yet released
 
+- **`triq serve --term`: the page's other face, in a terminal.** The same application, drawn
+  in the terminal it is started in and handled by keys, with nothing served: programs started,
+  told arguments, stopped and found again, the tool's command line with what it offers, the
+  cheat sheet, pasted lines, the settings, and Quit that stops what runs or leaves it running.
+  It asks the application the page's own requests, and works out what to show with the
+  page's logic, in Rust and under the page's tests, so that the two do the same.
 - **The workbench's runtimes are found by name or by process, and a kind that makes a group
   says so.** A box over `Runtimes` lists the runtimes that have what is typed in their name or
   in their process. A kind that is a group of nodes has `New group` on its button, and a line

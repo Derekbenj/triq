@@ -11,5 +11,6 @@ categories = ["command-line-utilities", "science::robotics"]
 
 [dependencies]
 triq.workspace = true
+ratatui.workspace = true
 serde.workspace = true
 serde_json.workspace = true

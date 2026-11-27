@@ -429,6 +429,7 @@ only compares with.
 
 ```sh
 triq serve                # or triq-serve [--port 7474] [--no-open]
+triq serve --term         # the same in this terminal: see "In a terminal"
 ```
 
 `triq-serve` serves one page, to this machine alone, and opens it in the browser. The page
@@ -528,8 +529,49 @@ curl -H 'x-triq-token: ...' -d '{"line": "pause robot/filter"}' http://127.0.0.1
 | `src/records.rs` | what is kept on disk of each program that was started, and the folder that was chosen for it |
 | `src/feed.rs` | the runtimes of the machine as they are seen, and one asked to shut down, off the thread that answers |
 | `assets/app.js`, `logic.js` | the page: what it draws and sends, and what it works out, which `node --test` tries |
+| `src/logic.rs` | what the page works out, in Rust, for the terminal to work out the same: `logic.js` function by function |
+| `src/term.rs`, `term/draw.rs`, `term/line.rs`, `term/look.rs` | `--term`: what is selected and typed and what the keys do, how it is drawn, the command line, and the page's colours and name |
 | `assets/hero.js`, `app.css` | the name at the top, which jiggles under the pointer, and how the page looks |
 | `assets/press-start-2p.ttf`, `.LICENSE` | the font of the name and the headings, and the licence it is under, the SIL Open Font License |
+
+## In a terminal
+
+```sh
+triq serve --term         # or triq-serve --term
+```
+
+The same application with a terminal for its face, where a browser is not at hand: over ssh,
+or beside the programs in a terminal's pane. It is one program. With `--term` nothing is
+served, and the terminal asks the application what the page asks it, the same requests answered
+by the same code, and works out what to show as the page does: `src/logic.rs` is the page's
+`logic.js` in Rust, and the two are held to the same answers by the same tests. So a program is
+started, named, told its arguments, stopped and found again here as it is there, in the same
+words, and what one started the other finds: the programs depend on neither.
+
+Keys act on what is selected, and the line at the foot says which, in the words of the page's
+buttons. A box that is typed in has the keys until Esc.
+
+| Key | Among the programs |
+| --- | --- |
+| arrows, `Home`, `End` | select: what was started, the runtimes of elsewhere, a program |
+| `Enter` | `Start` the program, or `Start another`; on one that was started, `expand` |
+| `a` | `arguments`: a box under the program, with what the program says it takes. `Tab` takes an option it names, the arrows bring back what it was told before, `Enter` starts |
+| `s` | `Stop`, and pressed again `End it now`; on a runtime of elsewhere, `Shut down` |
+| `r`, `a`, `c` | on one that has ended: `Start again`, `With arguments`, `Clear` |
+| `e`, `o` | `expand` what it printed to the whole terminal, or show its last lines under it |
+| `/`, `f` | find by what is typed, and show one family: among what runs, or among the programs, whichever is selected |
+| `C`, `S` | `Clear what has ended`, `Stop all` |
+| `t`, `,`, `q` | `Dark`, `Light` or `Auto`, which is as the terminal says it is; `Settings`; `Quit`, which asks whether what runs is stopped or left running |
+| `Tab` or `2` | the command line; `Esc` there is back to the programs |
+
+On the command line everything typed is the line: `Enter` runs it, `Tab` takes what is offered,
+the arrows bring back what was typed before, `Shift-Tab` shows the cheat sheet in the place of
+the answers, where the arrows choose a line to try and `Enter` types it, and `Ctrl-L`, or
+`clear`, takes the answers away. Several lines pasted at once are asked about and run one after
+another. `Ctrl-C` ends it alone at any time, and what runs is left running.
+
+It has no mouse. And a list has each node's ports under it, where the page shows them at a
+click.
 
 ## The workbench
 

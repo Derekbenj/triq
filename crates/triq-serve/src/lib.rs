@@ -7,6 +7,7 @@ pub mod logic;
 pub mod programs;
 pub mod records;
 pub mod site;
+pub mod term;
 
 use http::{Answer, Request};
 use site::Site;

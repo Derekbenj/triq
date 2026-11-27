@@ -69,6 +69,11 @@ impl Site {
         &self.token
     }
 
+    /// The port it answers under, as the host of a request names it.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
     /// Answer one request.
     pub fn answer(&mut self, request: &Request) -> Answer {
         // A page of another site may send requests here, but not under this machine's own name.
