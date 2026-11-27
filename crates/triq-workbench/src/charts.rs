@@ -43,7 +43,7 @@ mod pen;
 mod view;
 
 pub use curves::sparse;
-pub use lines::{Trace, extent, thinned, written};
+pub use lines::{Trace, extent, looked, thinned, written};
 pub use list::{by_runtime, found, runtime_of};
 pub use pen::{color, pieces};
 pub use view::{Frame, Ground, Lens, Point, clipped, ground_reach, marks, round_step, tick};
@@ -114,13 +114,18 @@ struct Chart {
     /// Whether what is drawn on it is named over it.
     #[serde(default = "Chart::named")]
     legend: bool,
+    /// On a chart of numbers over time that is held still: from when to when it shows, once it
+    /// was looked around in.
+    #[serde(skip)]
+    window: Option<(f64, f64)>,
 }
 
 impl Chart {
     fn new(number: usize, kind: Kind) -> Self {
         // In space a unit is as long along one axis as along another, until the chart is told otherwise.
         let view = View { equal: kind == Kind::Space, ..View::default() };
-        Self { number, kind, seconds: Self::usual(), lines: Vec::new(), curves: Vec::new(), view, legend: true }
+        let (lines, curves) = (Vec::new(), Vec::new());
+        Self { number, kind, seconds: Self::usual(), lines, curves, view, legend: true, window: None }
     }
 
     /// A chart names what is drawn on it until it is told not to.
@@ -283,12 +288,16 @@ pub struct Charts {
     /// What is searched for in the list, as it is typed there.
     #[serde(skip)]
     search: String,
+    /// The moment the charts were held still at, while they are: they end there, and not at the
+    /// present, and those of numbers over time are looked around in.
+    #[serde(skip)]
+    paused: Option<f64>,
 }
 
 impl Default for Charts {
     fn default() -> Self {
         let panes = Tree::new_tabs(egui::Id::unique("charts"), vec![Chart::new(1, Kind::Time)]);
-        Self { panes, made: 1, listed: true, chosen: Vec::new(), only: None, search: String::new() }
+        Self { panes, made: 1, listed: true, chosen: Vec::new(), only: None, search: String::new(), paused: None }
     }
 }
 
@@ -347,12 +356,26 @@ impl Charts {
                 if ui.button("New 3D chart").on_hover_text(about).clicked() {
                     self.new_chart(Kind::Space);
                 }
+                ui.separator();
+                let about = "Hold the charts where they are, to look around in them: drag a chart of numbers over time \
+                             to go back in it, turn the wheel to zoom about the pointer, or set from when to when it \
+                             shows. What comes in meanwhile is kept, and shown when the charts are let go again.";
+                let mut held = self.paused.is_some();
+                if ui.toggle_value(&mut held, "Pause").on_hover_text(about).changed() {
+                    self.paused = held.then_some(now);
+                    self.charts_mut().for_each(|chart| chart.window = None);
+                }
+                if let Some(pause) = self.paused {
+                    ui.weak(format!("held for {:.0} s: what comes in is kept", now - pause));
+                }
             });
             if self.charts().next().is_none() {
                 ui.weak("There is no chart. The buttons above make one.");
             }
             let carried = panes::Carried::of(&self.panes, ui.ctx());
-            let mut drawn = Drawn { recorded, now, forward: None, moved: None, carried };
+            // Held still, every chart ends at the pause.
+            let (now, paused) = (self.paused.unwrap_or(now), self.paused);
+            let mut drawn = Drawn { recorded, now, paused, forward: None, moved: None, carried };
             self.panes.ui(&mut drawn, ui);
             if panes::tidy(&mut self.panes, &drawn.carried) {
                 ui.ctx().request_repaint();
@@ -411,15 +434,41 @@ impl Charts {
 /// Written over the top of a chart: how much of the past it shows and, for
 /// numbers against each other, how it is looked at. Under that is what is
 /// drawn on it, by name, unless the chart is told not to name it.
-fn written_over(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>) {
+/// A box for how long before the pause an edge of a chart is, down to the least it may be.
+fn before(seconds: &mut f64, least: f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(seconds).range(least..=History::LONGEST).speed(0.1).suffix(" s")
+}
+
+fn written_over(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>, paused: Option<f64>) {
     // The lines pass behind what is written, and show through what it is written on.
     let backing = egui::Frame::new().fill(ui.visuals().extreme_bg_color.gamma_multiply(0.7)).inner_margin(2);
     backing.show(ui, |ui| {
         // On a chart that is too narrow for all of it, the row goes on in the next line.
         ui.horizontal_wrapped(|ui| {
-            let label = ui.label("Show the last");
-            let seconds = egui::DragValue::new(&mut chart.seconds).range(1.0..=History::LONGEST).suffix(" s");
-            ui.add(seconds).labelled_by(label.id).on_hover_text("How much of the past this chart shows");
+            // A chart of numbers over time that is held says from when to when it shows, before
+            // the pause, and is told there.
+            if let (Kind::Time, Some(pause)) = (chart.kind, paused) {
+                let (mut from, mut to) =
+                    chart.window.map_or((chart.seconds, 0.0), |(since, until)| (pause - since, pause - until));
+                let label = ui.label("From");
+                let began = ui
+                    .add(before(&mut from, 0.05))
+                    .labelled_by(label.id)
+                    .on_hover_text("How long before the pause this chart begins");
+                let label = ui.label("to");
+                let ended = ui
+                    .add(before(&mut to, 0.0))
+                    .labelled_by(label.id)
+                    .on_hover_text("How long before the pause this chart ends");
+                ui.label("before the pause");
+                if began.changed() || ended.changed() {
+                    chart.window = Some((pause - from.max(to + 0.05), pause - to));
+                }
+            } else {
+                let label = ui.label("Show the last");
+                let seconds = egui::DragValue::new(&mut chart.seconds).range(1.0..=History::LONGEST).suffix(" s");
+                ui.add(seconds).labelled_by(label.id).on_hover_text("How much of the past this chart shows");
+            }
             if chart.kind != Kind::Time {
                 let about = "One scale for every axis: a unit is as long along one as along another";
                 ui.toggle_value(&mut chart.view.equal, "1:1").on_hover_text(about);
@@ -466,8 +515,9 @@ fn written_over(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>) {
 /// the cross beside it.
 struct Drawn<'a> {
     recorded: Recorded<'a>,
-    /// The present: the time at the right edge of every chart.
+    /// The present: the time at the right edge of every chart. Held still, the moment of the pause.
     now: f64,
+    paused: Option<f64>,
     /// A chart to bring in front of those it shares its place with.
     forward: Option<TileId>,
     /// A line that was put down on a chart: the number of the chart it is on, which of that
@@ -485,10 +535,18 @@ impl Behavior<Chart> for Drawn<'_> {
             let whole = ui.available_rect_before_wrap();
             let (name, shown) = (chart.name(), (self.now - chart.seconds, self.now));
             match chart.kind {
-                Kind::Time => lines::lines(ui, (&name, chart.view.reversed[1]), &chart.lines, self.recorded, shown),
+                // Held still, it shows what it was looked around to; and what it is looked around to now.
+                Kind::Time => {
+                    let shown = chart.window.filter(|_| self.paused.is_some()).unwrap_or(shown);
+                    let turned = (name.as_str(), chart.view.reversed[1]);
+                    let looked = lines::lines(ui, turned, &chart.lines, self.recorded, shown, self.paused);
+                    chart.window = looked.or(chart.window);
+                }
                 kind => curves::draw(ui, (&name, kind), &mut chart.curves, &mut chart.view, self.recorded, shown),
             }
-            ui.scope_builder(UiBuilder::new().max_rect(whole), |ui| written_over(ui, chart, self.recorded));
+            ui.scope_builder(UiBuilder::new().max_rect(whole), |ui| {
+                written_over(ui, chart, self.recorded, self.paused)
+            });
         });
         match landed.as_deref() {
             Some(Carried::Numbers(numbers)) => chart.take_in(numbers),

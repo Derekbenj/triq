@@ -1,7 +1,7 @@
 //! A chart of numbers over time: the lines on it, their names, and how they are drawn.
 use super::pen::{self, Pen};
 use super::{Carried, Kind, Recorded, carried, held_over, mark};
-use crate::history::{Connection, Stat};
+use crate::history::{Connection, History, Stat};
 use eframe::egui::{self, Align, Layout, Pos2, Rect, Role, Sense, Stroke, Ui, UiBuilder, WidgetInfo};
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +11,11 @@ use serde::{Deserialize, Serialize};
 /// fetched. Ended this far back, such a line always has a point to run on to,
 /// and slides along instead of jumping forward with every reading.
 const BEHIND: f64 = 0.15;
+/// The least time a chart that is looked around in is zoomed in to, in seconds.
+const SHORTEST: f64 = 0.05;
+/// How far the wheel turns to zoom a chart by e, in points: as for the charts of numbers
+/// against each other.
+const ZOOM: f32 = 200.0;
 
 /// What a line on a chart follows: a number, over time. It is known by what
 /// it is called, so a chart that is kept from one run to the next draws it
@@ -151,23 +156,58 @@ pub(super) fn names(ui: &mut Ui, (chart, shown): (usize, f64), lines: &mut Vec<L
 /// edge to `until` at its right. The chart reaches from the smallest value in
 /// view at the bottom to the largest at the top, or the other way round if it
 /// is `reversed`, and says at its right edge what those are.
+///
+/// `paused` is the moment the charts were held still at, if they are. A chart that is held is
+/// looked around in: dragged through time, and zoomed with the wheel about the pointer. What
+/// it is to show after that is returned, if the pointer did either.
 pub(super) fn lines(
     ui: &mut Ui,
     (name, reversed): (&str, bool),
     drawn: &[Line],
     recorded: Recorded<'_>,
     (since, until): (f64, f64),
-) {
-    let (whole, chart) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+    paused: Option<f64>,
+) -> Option<(f64, f64)> {
+    let sense = if paused.is_some() { Sense::click_and_drag() } else { Sense::hover() };
+    let (whole, chart) = ui.allocate_exact_size(ui.available_size(), sense);
     // The drawing is called by the chart's name, for whoever cannot see it.
     chart.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, name));
     // Under the lines, a row that says what time the left and right edges are.
     let (area, foot) = whole.split_top_bottom_at_y(whole.bottom() - ui.spacing().interact_size.y);
     let seconds = until - since;
+    let corner = |ui: &mut Ui, within: Rect, layout: Layout, text: String| {
+        ui.scope_builder(UiBuilder::new().max_rect(within).layout(layout), |ui| ui.weak(text));
+    };
+    // When its edges are: before the present, or before the pause if it is held.
+    let (left, right) = match paused {
+        None => (format!("{seconds} s ago"), "now".to_owned()),
+        Some(pause) if pause - until < SHORTEST / 2.0 => {
+            (format!("{:.1} s before the pause", pause - since), "the pause".to_owned())
+        }
+        Some(pause) => {
+            (format!("{:.1} s before the pause", pause - since), format!("{:.1} s before the pause", pause - until))
+        }
+    };
+    corner(ui, foot, Layout::left_to_right(Align::Center), left);
+    corner(ui, foot, Layout::right_to_left(Align::Center), right);
+    let hovered = chart.hover_pos().filter(|pointer| area.contains(*pointer));
+    let across = |pointer: Pos2| f64::from((pointer.x - area.left()) / area.width());
+    let window = paused.and_then(|pause| {
+        let moved = if chart.dragged() { f64::from(chart.drag_delta().x / area.width()) } else { 0.0 };
+        let wheel =
+            |input: &egui::InputState| f64::from(input.zoom_delta() * (input.smooth_scroll_delta.y / ZOOM).exp());
+        let zoom = hovered.map_or(1.0, |_| ui.input(wheel));
+        let kept = (pause - History::LONGEST, pause);
+        (moved != 0.0 || zoom != 1.0).then(|| looked((since, until), moved, zoom, hovered.map_or(0.5, across), kept))
+    });
+    if paused.is_some() {
+        chart.clone().on_hover_cursor(egui::CursorIcon::Grab);
+    }
     // A line that is hidden has no points here: it is not drawn, and the chart does not reach for it.
     let shown = |line: &Line| if line.pen.hidden { Vec::new() } else { line.trace.line(recorded, since, until) };
     let lines: Vec<Vec<(f64, f64)>> = drawn.iter().map(shown).collect();
-    let Some((low, high)) = extent(lines.iter().flatten().map(|(_, value)| *value)) else { return };
+    // Where there is nothing to draw, it is still looked around in.
+    let Some((low, high)) = extent(lines.iter().flatten().map(|(_, value)| *value)) else { return window };
 
     // A line along the very top or bottom is drawn whole, not cut in half by the edge.
     let inside = area.shrink2(egui::vec2(0.0, 2.0));
@@ -184,18 +224,13 @@ pub(super) fn lines(
         let aged: Vec<(Pos2, f32)> = placed.into_iter().map(|at| (at, (newest - at.x) / inside.width())).collect();
         line.pen.draw(&painter, &aged, seconds, dark);
     }
-    let corner = |ui: &mut Ui, within: Rect, layout: Layout, text: String| {
-        ui.scope_builder(UiBuilder::new().max_rect(within).layout(layout), |ui| ui.weak(text));
-    };
     let (top, bottom) = if reversed { (low, high) } else { (high, low) };
     corner(ui, area, Layout::top_down(Align::Max), written(top));
     corner(ui, area, Layout::bottom_up(Align::Max), written(bottom));
-    corner(ui, foot, Layout::left_to_right(Align::Center), format!("{seconds} s ago"));
-    corner(ui, foot, Layout::right_to_left(Align::Center), "now".to_owned());
 
     // Under the pointer: what each line was at that time, if it has a point within a second of it.
-    if let Some(pointer) = chart.hover_pos().filter(|pointer| area.contains(*pointer)) {
-        let at = since + f64::from((pointer.x - area.left()) / area.width()) * seconds;
+    if let Some(pointer) = hovered.filter(|_| !chart.dragged()) {
+        let at = since + across(pointer) * seconds;
         painter.vline(pointer.x, area.y_range(), Stroke::new(1.0, ui.visuals().weak_text_color()));
         chart.on_hover_ui_at_pointer(|ui| {
             for (line, points) in drawn.iter().zip(&lines) {
@@ -204,9 +239,32 @@ pub(super) fn lines(
                     ui.label(format!("{} {}{}", line.trace.name(), written(*value), line.trace.unit()));
                 }
             }
-            ui.weak(format!("{:.1} s ago", until - at));
+            match paused {
+                None => ui.weak(format!("{:.1} s ago", until - at)),
+                Some(pause) => ui.weak(format!("{:.1} s before the pause", pause - at)),
+            };
         });
     }
+    window
+}
+
+/// A window of time on a chart that is held still, after the pointer looked around in it. It
+/// was `moved` by that part of its width, to the right for what was earlier; and zoomed by
+/// `zoom`, in for more than one, about the moment that is `about` that part of the way across
+/// it, which stays where it is. It shows nothing from before or after what is `kept`, nor
+/// less than a twentieth of a second.
+pub fn looked(
+    (since, until): (f64, f64),
+    moved: f64,
+    zoom: f64,
+    about: f64,
+    (oldest, newest): (f64, f64),
+) -> (f64, f64) {
+    let most = (newest - oldest).max(SHORTEST);
+    let width = ((until - since) / zoom).clamp(SHORTEST, most);
+    let since = since + about * (until - since) - (about + moved) * width;
+    let since = since.clamp(oldest, newest - width);
+    (since, since + width)
 }
 
 /// The smallest and the largest of some values: the bottom and top of a chart.
