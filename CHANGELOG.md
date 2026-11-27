@@ -2,6 +2,13 @@
 
 ## Not yet released
 
+- **The workbench's charts are held still and looked around in, and what comes in is
+  recorded.** `Pause` holds the charts at a moment while everything goes on being read: a chart
+  of numbers over time is then dragged through time, zoomed with the wheel, or told from when
+  to when it shows. `Record` writes every message that comes in to a folder of files, one for
+  each topic, of the topics on the charts or of everything on the machine, under a name and in
+  a folder that are chosen beside it. The recorder is a node of the workbench's own runtime, so
+  `triq change workbench/recorder '{"recording": true}'` presses its button.
 - **`triq serve --term`: the page's other face, in a terminal.** The same application, drawn
   in the terminal it is started in and handled by keys, with nothing served: programs started,
   told arguments, stopped and found again, the tool's command line with what it offers, the

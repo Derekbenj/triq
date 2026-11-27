@@ -851,6 +851,38 @@ and Windows, Ctrl takes the place of `Cmd`; on a Mac it works as well.
 - The top and bottom of a chart are always the largest and the smallest value in view, written at
   its right edge. Hover over a chart to read the value of every line at that moment. `Reverse`
   `y` turns the chart upside down: the smallest value is at the top.
+- `Pause`, in the row over the charts, holds every chart at that moment: it ends there, and not at
+  the present. Nothing else stops. The runtimes are read and the messages taken as before, and
+  what came in meanwhile is on the charts when `Pause` is pressed again.
+- A chart of numbers over time that is held is looked around in. Drag it to go back in time, and
+  forward again; the wheel, or a pinch, zooms about the moment under the pointer; and the two
+  boxes written on it, `From` and `to`, say how long before the pause it begins and ends, and
+  are set there. It shows nothing from after the pause or from before what is kept, and no less
+  than a twentieth of a second. Its top and bottom are the largest and the smallest value in
+  what it shows, as always.
+- `Record` writes down what comes in, for as long as it is on: also while the charts are held
+  still, and while their window is closed. A recording is a folder of its own with a file for
+  each topic, `robot.imu.pose.csv` for `robot/imu/pose`: a first line that names the columns,
+  `time` and each number of the topic's messages, and then a line for every message, with when
+  it was sent, in seconds since 1970, and its numbers. A spreadsheet, a script and PlotJuggler
+  read such a file as it is.
+- `of what, and where`, beside it, unfolds what the recorder is told: whether it records the
+  topics that have a number on a chart or everything that is sent on the machine, every topic of
+  which is then read; what the recording is called, which is the time it begins unless a name is
+  given; and the folder it is put in, `~/triq-recordings` at first, with the folders in that one
+  listed to go into and `Up` to leave it. A name that is taken gets a number, so no recording is
+  written into another. The row says where the recording goes and how many messages it has.
+- The recorder is a node: the workbench is a runtime itself, `workbench`, or `workbench2` beside
+  another, and `recorder` is its one node, whose settings are what the button and what is beside
+  it say. So a `triq` command tells it what the button is told, from a script or another shell:
+
+  ```sh
+  triq change workbench/recorder '{"recording": true, "name": "flight-3", "what": "all"}'
+  triq change workbench/recorder '{"recording": false}'
+  ```
+
+  Its output `written` says how many messages the recording has by now. What the runtimes
+  count of a connection, its rate and what it loses, is not in a recording: only what is sent.
 - A chart ends at the present and moves on with every frame the window draws. A number from inside
   a message is drawn right up to the edge, as its message arrives. The runtimes' reports arrive a
   tenth of a second apart, so those lines end 0.15 s short of the edge and slide along evenly
@@ -941,7 +973,8 @@ number is kept from the moment it is put on a chart.
 `draft.rs` (the changes a draft holds, as plain data), `colors.rs` (a colour
 per runtime), `history.rs` (what connections and outputs did, as plain data),
 `signals.rs` (the numbers inside messages), `settings.rs` (a node's settings as they are
-edited, and which of them to ask for), `charts.rs` (the charts, with the
+edited, and which of them to ask for), `recording.rs` (a recording: its files and their lines), `reach.rs` (the workbench as a
+runtime with its recorder for a node), `charts.rs` (the charts, with the
 list of numbers, the lines over time, the curves of numbers against each other,
 how those are looked at and what a line is drawn with in `charts/`),
 `feed.rs` (the background threads), `app.rs` (the windows), `app/cards.rs`

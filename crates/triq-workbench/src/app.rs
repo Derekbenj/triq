@@ -31,6 +31,7 @@ use crate::colors::Colors;
 use crate::draft::{Draft, Mark, Marks};
 use crate::feed::{Feed, Request};
 use crate::graph::{self, Card, Groups, Kind, Place, Places};
+use crate::reach::Reach;
 use crate::settings::Editing;
 use cards::Viewer;
 use details::{Filled, Form};
@@ -51,6 +52,9 @@ pub struct Workbench {
     /// The four windows: which of them are open, and how they share the room.
     windows: Tree<Window>,
     contents: Contents,
+    /// The workbench as a runtime of its own, if it is one: a `triq` command tells its
+    /// recorder what the recorder's button is told.
+    reach: Option<Reach>,
 }
 
 /// What the arrangement is kept under, between one run and the next.
@@ -236,7 +240,18 @@ impl Workbench {
             fit: true,
             canvas: None,
         };
-        Self { windows: arranged(), contents }
+        Self { windows: arranged(), contents, reach: None }
+    }
+
+    /// Have a `triq` command reach the recorder: see [`Reach`].
+    pub fn reachable(mut self, reach: Reach) -> Self {
+        self.reach = Some(reach);
+        self
+    }
+
+    /// The charts, with their recorder.
+    pub fn charts(&self) -> &Charts {
+        &self.contents.charts
     }
 
     /// The drawing: the cards, and a wire for every live connection between them.
@@ -326,6 +341,13 @@ impl Workbench {
     /// Draw one frame: a row with the name of every window, and under it the windows that are open.
     pub fn show(&mut self, ui: &mut Ui) {
         self.contents.refresh();
+        // The recorder is told by a command what its button is told, and records what it is
+        // told to whether the charts are drawn or not.
+        let Contents { feed, charts, .. } = &mut self.contents;
+        if let Some(reach) = &mut self.reach {
+            reach.sync(charts, feed.signals().recording().map(|recording| recording.messages));
+        }
+        charts.record(feed.signals());
         egui::Panel::top("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for window in Window::ALL {

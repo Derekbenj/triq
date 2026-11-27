@@ -9,6 +9,7 @@
 //! somebody looks at is read: a topic opened in the list, or with a number on
 //! a chart. The past of a number is kept from when it is put on a chart.
 use crate::history::{History, between, together};
+use crate::recording::{self, Progress, Recording, What, Writer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -54,6 +55,9 @@ struct State {
     topics: Vec<Topic>,
     /// What is being read, by topic.
     read: BTreeMap<String, (Watched, Lines)>,
+    /// The recording that is asked for, if one is; and how the one that is being written stands.
+    recording: Option<Recording>,
+    progress: Option<Progress>,
 }
 
 /// The past of the numbers a chart wants, by name: when each message was sent, and the value.
@@ -85,6 +89,17 @@ impl Signals {
         if state.wanted != wanted {
             state.wanted = wanted;
         }
+    }
+
+    /// Write down what comes in from now on, or stop doing so. A recording is of every topic
+    /// on the machine, which are all read for it, or of the topics that have a number on a chart.
+    pub fn record(&self, recording: Option<Recording>) {
+        self.shared.state.lock().unwrap().recording = recording;
+    }
+
+    /// How the recording stands, while one is being written.
+    pub fn recording(&self) -> Option<Progress> {
+        self.shared.state.lock().unwrap().progress.clone()
     }
 
     /// Every publish-subscribe topic on the machine, sorted by name, as of a second ago at most.
@@ -229,6 +244,8 @@ fn now() -> f64 {
 fn read(taps: &Taps, shared: &Shared) {
     let mut open: BTreeMap<String, Open> = BTreeMap::new();
     let mut listed = None::<Instant>;
+    // The recording that is being written, and its files.
+    let mut written: Option<(Recording, Writer)> = None;
     while !shared.stop.load(Ordering::Acquire) {
         if listed.is_none_or(|at| at.elapsed() >= LISTED) {
             if let Ok(topics) = taps.topics() {
@@ -242,18 +259,46 @@ fn read(taps: &Taps, shared: &Shared) {
             }
             listed = Some(Instant::now());
         }
+        let (wanted, recording, topics) = {
+            let state = shared.state.lock().unwrap();
+            let topics: Vec<String> = state.topics.iter().map(|topic| topic.name.clone()).collect();
+            (state.wanted.clone(), state.recording.clone(), topics)
+        };
+        // A recording that is asked for is begun, and one that is no longer asked for is ended.
+        if written.as_ref().map(|(asked, _)| asked) != recording.as_ref() {
+            if let Some((_, mut writer)) = written.take() {
+                writer.hand_on(true);
+            }
+            written = recording.map(|recording| (recording.clone(), Writer::begin(&recording)));
+        }
+        // What is read is what is wanted and, while everything is recorded, every topic there is.
+        let all = written.as_ref().is_some_and(|(recording, _)| recording.what == What::All);
+        let mut read: BTreeSet<&String> = wanted.keys().collect();
+        read.extend(topics.iter().filter(|_| all));
         // Stop reading what is no longer wanted, and start on what is new.
-        let wanted = shared.state.lock().unwrap().wanted.clone();
-        open.retain(|topic, _| wanted.contains_key(topic));
-        for topic in wanted.keys().filter(|topic| !open.contains_key(*topic)).collect::<Vec<_>>() {
+        open.retain(|topic, _| read.contains(topic));
+        for topic in read.into_iter().filter(|topic| !open.contains_key(*topic)).collect::<Vec<_>>() {
             open.insert(topic.clone(), Open::new(taps, topic));
         }
         // Take what is waiting, without holding up the window, and then hand it over.
         let waiting = |open: &Open| std::iter::from_fn(|| open.take()).take(AT_ONCE).collect::<Vec<_>>();
         let taken: Vec<_> = open.values().map(waiting).collect();
         let mut state = shared.state.lock().unwrap();
-        state.read.retain(|topic, _| open.contains_key(topic));
+        state.read.retain(|topic, _| wanted.contains_key(topic) && open.contains_key(topic));
         for ((topic, open), messages) in open.iter().zip(taken) {
+            // Recorded, every message of a topic is a line of its file: of every topic, or of
+            // those that have a number on a chart. One with no numbers has nothing to write.
+            let charted = wanted.get(topic).is_some_and(|numbers| !numbers.is_empty());
+            if let Some((_, writer)) = written.as_mut().filter(|_| (all || charted) && !open.numbers.is_empty()) {
+                let names = || open.numbers.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+                for (sent, values) in &messages {
+                    writer.write(topic, || recording::heading(&names()), &recording::row(*sent, values));
+                }
+            }
+            // What is read for the recording alone is nothing the window is shown.
+            if !wanted.contains_key(topic) {
+                continue;
+            }
             let (watched, lines) = state.read.entry(topic.clone()).or_insert_with(|| (open.watched(), Lines::new()));
             // Only the numbers that are on a chart have a past.
             lines.retain(|number, _| wanted[topic].contains(number));
@@ -270,7 +315,15 @@ fn read(taps: &Taps, shared: &Shared) {
                 }
             }
         }
+        if let Some((_, writer)) = &mut written {
+            writer.hand_on(false);
+        }
+        state.progress = written.as_ref().map(|(_, writer)| writer.progress());
         drop(state);
         thread::sleep(if open.is_empty() { IDLE } else { EVERY });
+    }
+    // What was written last is handed on before the thread ends.
+    if let Some((_, mut writer)) = written {
+        writer.hand_on(true);
     }
 }

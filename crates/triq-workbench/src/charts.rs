@@ -25,6 +25,7 @@
 //! a point that moves in space.
 use crate::colors::Colors;
 use crate::history::History;
+use crate::recording::{self, Progress, Recorder, Recording, What};
 use crate::signals::{Signals, Wanted};
 use curves::Curve;
 use eframe::egui::{self, Sense, Ui, UiBuilder};
@@ -292,12 +293,38 @@ pub struct Charts {
     /// present, and those of numbers over time are looked around in.
     #[serde(skip)]
     paused: Option<f64>,
+    /// What the recorder is told. That it records is not kept for the next run.
+    #[serde(default, deserialize_with = "at_rest")]
+    recorder: Recorder,
+    /// Whether what is beside the recorder's button is unfolded: of what it records, and where to.
+    #[serde(skip)]
+    choosing: bool,
+    /// The folder of the recording that is on, while one is.
+    #[serde(skip)]
+    recording_to: Option<std::path::PathBuf>,
+}
+
+/// The recorder as it was kept, which does not record: that is not for the next run to find.
+fn at_rest<'de, D: serde::Deserializer<'de>>(kept: D) -> Result<Recorder, D::Error> {
+    Ok(Recorder { recording: false, ..Recorder::deserialize(kept)? })
 }
 
 impl Default for Charts {
     fn default() -> Self {
         let panes = Tree::new_tabs(egui::Id::unique("charts"), vec![Chart::new(1, Kind::Time)]);
-        Self { panes, made: 1, listed: true, chosen: Vec::new(), only: None, search: String::new(), paused: None }
+        let (chosen, recorder) = (Vec::new(), Recorder::default());
+        Self {
+            panes,
+            made: 1,
+            listed: true,
+            chosen,
+            only: None,
+            search: String::new(),
+            paused: None,
+            recorder,
+            choosing: false,
+            recording_to: None,
+        }
     }
 }
 
@@ -307,6 +334,75 @@ impl Charts {
         if let Some(chart) = self.charts_mut().find(|candidate| candidate.number == chart) {
             chart.take_in(&[trace]);
         }
+    }
+
+    /// What the recorder is told, as its button and what is beside it say.
+    pub fn recorder(&self) -> Recorder {
+        self.recorder.clone()
+    }
+
+    /// Tell the recorder, as its button and what is beside it do: a `triq` command does so.
+    pub fn set_recorder(&mut self, told: Recorder) {
+        self.recorder = told;
+    }
+
+    /// Begin the recording that the recorder is told to make, or end the one that is on. Done
+    /// with every frame, whether the charts are drawn or not.
+    pub fn record(&mut self, signals: &Signals) {
+        match (self.recorder.recording, &self.recording_to) {
+            (true, None) => {
+                let folder = recording::folder_for(&recording::at_home(&self.recorder.folder), &self.recorder.name);
+                signals.record(Some(Recording { folder: folder.clone(), what: self.recorder.what }));
+                self.recording_to = Some(folder);
+            }
+            (false, Some(_)) => {
+                signals.record(None);
+                self.recording_to = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Beside the recorder's button: of what it records, what the recording is called, and the
+    /// folder it is put in, with the folders in that one to go into. They are for the next
+    /// recording: one that is on is as it was begun.
+    fn choose(&mut self, ui: &mut Ui) {
+        let told = &mut self.recorder;
+        ui.add_enabled_ui(!told.recording, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("It records");
+                ui.radio_value(&mut told.what, What::Charts, "what is on the charts")
+                    .on_hover_text("Every message of each topic that has a number on a chart");
+                ui.radio_value(&mut told.what, What::All, "everything that is sent on this machine")
+                    .on_hover_text("Every message of every topic there is: all of them are read for it");
+            });
+            ui.horizontal(|ui| {
+                let label = ui.weak("Called");
+                let name =
+                    egui::TextEdit::singleline(&mut told.name).hint_text("by the time it begins").desired_width(220.0);
+                ui.add(name).labelled_by(label.id).on_hover_text("The name of the next recording: its folder");
+                let label = ui.weak("In the folder");
+                let folder = egui::TextEdit::singleline(&mut told.folder).desired_width(f32::INFINITY);
+                ui.add(folder)
+                    .labelled_by(label.id)
+                    .on_hover_text("The folder that recordings are put in. ~ is your own.");
+            });
+            // The folders in that one, to go into, and the way out of it.
+            let folder = recording::at_home(&told.folder);
+            ui.horizontal_wrapped(|ui| {
+                if ui.small_button("Up").on_hover_text("The folder this one is in").clicked()
+                    && let Some(around) = folder.parent()
+                {
+                    told.folder = around.display().to_string();
+                }
+                for name in recording::inside(&folder) {
+                    if ui.small_button(&name).on_hover_text("Put recordings in this folder").clicked() {
+                        told.folder = folder.join(&name).display().to_string();
+                    }
+                }
+            });
+        });
+        ui.weak("A recording is a folder of its own, with a file for each topic: a line for each message, with when it was sent and its numbers.");
     }
 
     /// Every chart, also one that is behind another.
@@ -368,7 +464,34 @@ impl Charts {
                 if let Some(pause) = self.paused {
                     ui.weak(format!("held for {:.0} s: what comes in is kept", now - pause));
                 }
+                ui.separator();
+                let about = "Write down what comes in, for as long as this is on: into a folder of its own, a file for \
+                             each topic. It goes on while the charts are held still.";
+                ui.toggle_value(&mut self.recorder.recording, "Record").on_hover_text(about);
+                let about = "Of what the recorder records, what the recording is called, and where it is put";
+                ui.toggle_value(&mut self.choosing, "of what, and where").on_hover_text(about);
+                // How the recording stands, or what went wrong with it.
+                match recorded.signals.recording() {
+                    Some(Progress { problem: Some(problem), .. }) => {
+                        _ = ui.colored_label(ui.visuals().error_fg_color, problem)
+                    }
+                    Some(Progress { folder, topics, messages, .. }) => {
+                        let (topics_, messages_) = (
+                            if topics == 1 { "topic" } else { "topics" },
+                            if messages == 1 { "message" } else { "messages" },
+                        );
+                        ui.weak(format!(
+                            "recording into {}: {topics} {topics_}, {messages} {messages_}",
+                            folder.display()
+                        ));
+                    }
+                    None => {}
+                }
             });
+            if self.choosing {
+                egui::Frame::group(ui.style()).show(ui, |ui| self.choose(ui));
+            }
+            self.record(recorded.signals);
             if self.charts().next().is_none() {
                 ui.weak("There is no chart. The buttons above make one.");
             }
