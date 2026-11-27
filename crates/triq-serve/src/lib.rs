@@ -3,6 +3,7 @@
 //! and stops them; and has a line for the commands of the `triq` tool, which it runs.
 pub mod feed;
 pub mod http;
+pub mod logic;
 pub mod programs;
 pub mod records;
 pub mod site;
