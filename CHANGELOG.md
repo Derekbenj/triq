@@ -2,6 +2,13 @@
 
 ## Not yet released
 
+- **An output is shown outside its group though something inside hears it.** The card of a
+  group has the ports that are connected to nothing or to something outside: an output that a
+  node of the same group hears was not on it, and could be wired only from inside. Inside a
+  group, `Group Output` now has one pin more, and a wire dragged from an output to it puts
+  that output on the card of the group, whatever hears it. `Group Output` is there in every
+  group for that, also where nothing outside hears the group. A right click takes the output
+  off again, and which are shown is kept with the layout.
 - **The workbench says how fast it is drawn.** In the row at its top, small and grey: how many
   frames a second, over the last second. With a chart that has something on it open, the
   window is drawn again and again, and the number is how fast that goes; with nothing that

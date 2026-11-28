@@ -30,7 +30,7 @@ use crate::charts::{Charts, Recorded};
 use crate::colors::Colors;
 use crate::draft::{Draft, Mark, Marks};
 use crate::feed::{Feed, Request};
-use crate::graph::{self, Card, Groups, Kind, Place, Places};
+use crate::graph::{self, Card, Exposed, Groups, Kind, Place, Places};
 use crate::reach::Reach;
 use crate::settings::Editing;
 use cards::Viewer;
@@ -74,6 +74,9 @@ struct Kept {
     /// The colours that were chosen for runtimes, by name.
     #[serde(default)]
     colors: BTreeMap<String, Color32>,
+    /// The outputs that are shown outside their groups. A layout from before there were any has none.
+    #[serde(default)]
+    exposed: Exposed,
 }
 
 /// One of the windows within the window.
@@ -127,6 +130,8 @@ struct Contents {
     selected: Vec<String>,
     /// Where every card is, and where the cards of programs that are not running were.
     places: Places,
+    /// The outputs that are shown outside the groups their nodes are in, whatever hears them.
+    exposed: Exposed,
     colors: Colors,
     charts: Charts,
     focus: Focus,
@@ -233,6 +238,7 @@ impl Workbench {
             inside: None,
             selected: Vec::new(),
             places: Places::new(),
+            exposed: Exposed::new(),
             colors: Colors::default(),
             charts: Charts::default(),
             focus: Focus::Nothing,
@@ -275,14 +281,14 @@ impl Workbench {
 
     /// Ask for a connection, as dragging a wire from an output pin to an input pin does.
     pub fn wire(&mut self, from: OutPinId, to: InPinId) {
-        let Contents { feed, draft, real, snarl, .. } = &mut self.contents;
-        cards::wire(&mut Asking { feed, draft: draft.as_mut(), real }, snarl, from, to);
+        let Contents { feed, draft, real, snarl, exposed, .. } = &mut self.contents;
+        cards::wire(&mut Asking { feed, draft: draft.as_mut(), real }, exposed, snarl, from, to);
     }
 
     /// Ask for a connection to be removed.
     pub fn unwire(&mut self, from: OutPinId, to: InPinId) {
-        let Contents { feed, draft, real, snarl, .. } = &mut self.contents;
-        cards::unwire(&mut Asking { feed, draft: draft.as_mut(), real }, snarl, from, to);
+        let Contents { feed, draft, real, snarl, exposed, .. } = &mut self.contents;
+        cards::unwire(&mut Asking { feed, draft: draft.as_mut(), real }, exposed, snarl, from, to);
     }
 
     /// What is held back for the runtimes while drafting, in the order it will be asked for.
@@ -301,12 +307,18 @@ impl Workbench {
     }
 
     /// How the windows and the charts are arranged, what is on the charts,
-    /// where the cards are and which colours were chosen, to be handed to
-    /// [`Workbench::arrange`] by the next run.
+    /// where the cards are, which colours were chosen and which outputs are
+    /// shown outside their groups, to be handed to [`Workbench::arrange`] by the next run.
     pub fn layout(&self) -> String {
-        let Contents { charts, places, colors, .. } = &self.contents;
+        let Contents { charts, places, colors, exposed, .. } = &self.contents;
         let (cards, colors) = (graph::remembered(places), colors.chosen());
-        let kept = serde_json::json!({ "windows": self.windows, "charts": charts, "cards": cards, "colors": colors });
+        let kept = serde_json::json!({
+            "windows": self.windows,
+            "charts": charts,
+            "cards": cards,
+            "colors": colors,
+            "exposed": exposed,
+        });
         kept.to_string()
     }
 
@@ -316,7 +328,7 @@ impl Workbench {
     /// colour, when something of those names is running, and they wait until
     /// then. What cannot be read as a layout changes nothing.
     pub fn arrange(&mut self, layout: &str) {
-        let Ok(Kept { windows, charts, cards, colors }) = serde_json::from_str(layout) else { return };
+        let Ok(Kept { windows, charts, cards, colors, exposed }) = serde_json::from_str(layout) else { return };
         // Whatever wrote it, a workbench has its four windows.
         if Window::ALL.iter().all(|window| windows.tiles.find_pane(window).is_some()) {
             (self.windows, self.contents.charts) = (windows, charts);
@@ -326,7 +338,7 @@ impl Workbench {
                     drawn.pos = egui::pos2(*x, *y);
                 }
             }
-            (self.contents.places, self.contents.colors) = (cards, Colors::default());
+            (self.contents.places, self.contents.colors, self.contents.exposed) = (cards, Colors::default(), exposed);
             for (runtime, color) in colors {
                 self.contents.colors.choose(&runtime, Some(color));
             }
@@ -548,7 +560,7 @@ impl Contents {
         }
         // A port whose last connection the draft cuts is offered as one that is connected to nothing.
         let cut = self.marks.cut();
-        let cards = graph::cards_with(&self.inventories, &self.grouping, self.inside.as_deref(), &cut);
+        let cards = graph::cards_with(&self.inventories, &self.grouping, self.inside.as_deref(), &cut, &self.exposed);
         graph::show(&mut self.snarl, cards, &mut self.places, now());
         self.colors.update(self.real.iter().map(|inventory| inventory.runtime.as_str()));
         // What the details were about may be gone.
@@ -809,6 +821,7 @@ impl Contents {
         let double = ui.input(|input| input.pointer.button_double_clicked(egui::PointerButton::Primary));
         let mut viewer = Viewer {
             asking: Asking { feed: &self.feed, draft: self.draft.as_mut(), real: &self.real },
+            exposed: &mut self.exposed,
             marks: &self.marks,
             colors: &self.colors,
             dark: ui.visuals().dark_mode,

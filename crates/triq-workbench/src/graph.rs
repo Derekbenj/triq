@@ -5,15 +5,18 @@
 //! A card is a node, with a pin for each of its ports. Nodes can be put
 //! together in a group, and a group is drawn as one card: its pins are the
 //! ports of its nodes that are connected to nothing, or to something outside
-//! the group.
+//! the group, and the outputs that were chosen to be shown outside it,
+//! whatever hears them.
 //!
 //! The inside of a group is a drawing of its own: of its nodes, of the
 //! groups inside it, each as one card again, and of two more cards that stand
 //! for the outside. On those two are the ports out there, as a group's ports
 //! are on its card: the outputs the group hears on the one, the inputs that
 //! hear it on the other, and with them the ports of the nodes around the
-//! group that are connected to nothing. So every wire in the drawing is a
-//! connection, and whatever can be wired to from here has a pin.
+//! group that are connected to nothing. So whatever can be wired to from
+//! here has a pin, and every wire in the drawing is a connection, but one
+//! kind: an output of the group that is shown outside has a pin on the card
+//! for what hears the group, and the wire to that pin says so. See [`Exposed`].
 use eframe::egui::{Pos2, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -83,13 +86,15 @@ impl Pin {
         format!("{}/{}", self.runtime, self.node)
     }
 
-    /// The outputs an input is connected to. An output has none.
+    /// The outputs that a pin on the left of a card is fed by: those an input is connected
+    /// to. An output is on the left of a card only where it is shown outside its group, on the
+    /// card that stands for the outside: there it is fed by itself.
     fn heard(&self) -> impl Iterator<Item = &str> {
-        let sources = match &self.port {
-            Port::Input(input) => &input.sources[..],
-            Port::Output(_) => &[],
+        let (sources, itself) = match &self.port {
+            Port::Input(input) => (&input.sources[..], None),
+            Port::Output(output) => (&[][..], Some(output.service.as_str())),
         };
-        sources.iter().map(|source| source.output.as_str())
+        sources.iter().map(|source| source.output.as_str()).chain(itself)
     }
 
     /// Whether a wire runs from this pin to another: from an output to an input that is connected to it.
@@ -256,6 +261,14 @@ pub fn groups(inventories: &[Inventory]) -> Groups {
 /// an output and an input, `runtime/node/port`.
 pub type Cut = BTreeSet<(String, String)>;
 
+/// The outputs that are shown outside the groups their nodes are in, whatever hears them:
+/// each by `runtime/node/port`. One that only something inside its group hears is the group's
+/// own affair, and not on the group's card, until it is chosen to be: by letting a wire from
+/// it go on the last pin of `Group Output`, inside the group. It is then on the card of its
+/// group, and of every group around that one. Nothing of this is a runtime's: an output is
+/// there for whatever asks for it, and this is only where the drawing has a pin for it.
+pub type Exposed = BTreeSet<String>;
+
 /// The cards to draw of a machine whose nodes are grouped so.
 ///
 /// Outside every group, with `inside` as `None`: a card for each node that is
@@ -272,14 +285,25 @@ pub type Cut = BTreeSet<(String, String)>;
 /// Output` the inputs that hear it; and with them the ports that are
 /// connected to nothing, of the nodes around the group. Those are the nodes
 /// that the group around this one holds, or all the others if there is none.
+/// `Group Output` is there whatever is on it: it is where an output of the
+/// group is let go, to be shown outside.
 pub fn cards(inventories: &[Inventory], groups: &Groups, inside: Option<&str>) -> Vec<Card> {
-    cards_with(inventories, groups, inside, &Cut::new())
+    cards_with(inventories, groups, inside, &Cut::new(), &Exposed::new())
 }
 
-/// [`cards`], of a machine as a draft would have it. A connection in `cut`
-/// is still drawn, but a port that has no other is connected to nothing
-/// once the draft is applied, and is offered to be wired as such a port is.
-pub fn cards_with(inventories: &[Inventory], groups: &Groups, inside: Option<&str>, cut: &Cut) -> Vec<Card> {
+/// [`cards`], of a machine as a draft would have it, and with some outputs shown outside
+/// their groups. A connection in `cut` is still drawn, but a port that has no other is
+/// connected to nothing once the draft is applied, and is offered to be wired as such a
+/// port is. An output in `exposed` is on the card of every group that holds its node, and is
+/// offered out there as an output that nothing hears is; inside each of those groups it is
+/// on `Group Output` as well, after the inputs out there.
+pub fn cards_with(
+    inventories: &[Inventory],
+    groups: &Groups,
+    inside: Option<&str>,
+    cut: &Cut,
+    exposed: &Exposed,
+) -> Vec<Card> {
     let nodes = || {
         let runtimes = inventories.iter();
         runtimes.flat_map(|inventory| inventory.nodes.iter().map(move |node| (inventory.runtime.as_str(), node)))
@@ -335,7 +359,7 @@ pub fn cards_with(inventories: &[Inventory], groups: &Groups, inside: Option<&st
                 for output in &node.outputs {
                     let heard = heard_by.get(output.service.as_str()).into_iter().flatten();
                     let wired = heard.into_iter().any(|(_, by)| across(*by));
-                    if wired || (offered && free_output(output)) {
+                    if wired || (offered && (free_output(output) || exposed.contains(&output.service))) {
                         outputs.push(pin(Port::Output(output.clone())));
                     }
                 }
@@ -360,13 +384,22 @@ pub fn cards_with(inventories: &[Inventory], groups: &Groups, inside: Option<&st
         // The ports out there that are connected with the group; and, of the nodes around it, those that are connected to nothing.
         let around =
             |runtime: &str, node: &str| parent(group).is_none_or(|outer| is_in(group_of(runtime, node), outer));
-        let (hearing, heard) = ports(outside, &|other| is_in(other, group), &around);
+        let (mut hearing, heard) = ports(outside, &|other| is_in(other, group), &around);
         if !heard.is_empty() {
             cards.push(Card { kind: Kind::Entry { group: group.to_owned() }, left: Vec::new(), right: heard });
         }
-        if !hearing.is_empty() {
-            cards.push(Card { kind: Kind::Exit { group: group.to_owned() }, left: hearing, right: Vec::new() });
+        // The outputs of the group that are shown outside it are on the same card, after the
+        // inputs out there: each fed by itself, so that a wire runs to it.
+        for (runtime, node) in members(group) {
+            let shown = node.outputs.iter().filter(|output| exposed.contains(&output.service));
+            let pin = |output: &OutputInfo| Pin {
+                runtime: runtime.to_owned(),
+                node: node.name.clone(),
+                port: Port::Output(output.clone()),
+            };
+            hearing.extend(shown.map(pin));
         }
+        cards.push(Card { kind: Kind::Exit { group: group.to_owned() }, left: hearing, right: Vec::new() });
     }
     cards
 }

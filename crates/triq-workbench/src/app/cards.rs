@@ -13,7 +13,7 @@ use super::{Asking, Focus, Rates, Wish, awaits};
 use crate::colors::{Colors, dot};
 use crate::draft::{Mark, Marks};
 use crate::feed::Request;
-use crate::graph::{self, Card, Kind, Port};
+use crate::graph::{self, Card, Exposed, Kind, Port};
 use eframe::egui::{self, Color32, Rect, Role, Sense, Shape, Stroke, Ui, WidgetInfo, emath::TSTransform};
 use std::collections::BTreeSet;
 use triq::NodeState;
@@ -23,6 +23,9 @@ use triq_snarl::{InPin, InPinId, NodeId, OutPin, OutPinId, Snarl};
 /// How the graph widget asks what to draw and reports what the user did.
 pub(super) struct Viewer<'a> {
     pub asking: Asking<'a>,
+    /// The outputs that are shown outside their groups: a wire let go on the last pin of
+    /// `Group Output` adds one, and taking that wire away takes it out again.
+    pub exposed: &'a mut Exposed,
     /// What the draft does to each card and wire.
     pub marks: &'a Marks,
     pub colors: &'a Colors,
@@ -220,9 +223,28 @@ fn passes_by(snarl: &Snarl<Card>, from: OutPinId, to: InPinId) -> bool {
     matches!((&snarl[from.node].kind, &snarl[to.node].kind), (Kind::Entry { .. }, Kind::Exit { .. }))
 }
 
-/// Ask for the connection that a wire from one pin to another would be.
-pub(super) fn wire(asking: &mut Asking<'_>, snarl: &Snarl<Card>, from: OutPinId, to: InPinId) {
-    let (source, sink) = (&snarl[from.node].right[from.output], &snarl[to.node].left[to.input]);
+/// What the last pin of `Group Output` says it is for. It is the pin of no port: an output of
+/// the group that a wire is dragged from and let go on it is shown outside the group.
+const SHOW_OUTSIDE: &str = "let an output go here to show it outside";
+
+/// Whether a pin on the left of a card is that last pin of `Group Output`.
+fn shows_outside(card: &Card, input: usize) -> bool {
+    matches!(card.kind, Kind::Exit { .. }) && input == card.left.len()
+}
+
+/// Ask for what a wire from one pin to another would be: a connection; or, let go on the
+/// last pin of `Group Output`, that the output is shown outside its group, which is asked of
+/// no runtime and held back by no draft.
+pub(super) fn wire(asking: &mut Asking<'_>, exposed: &mut Exposed, snarl: &Snarl<Card>, from: OutPinId, to: InPinId) {
+    let source = &snarl[from.node].right[from.output];
+    if shows_outside(&snarl[to.node], to.input) {
+        match passes_by(snarl, from, to) {
+            true => asking.feed.report("An output that is shown outside a group is one of the group's own".to_owned()),
+            false => _ = exposed.insert(source.name()),
+        }
+        return;
+    }
+    let sink = &snarl[to.node].left[to.input];
     let (output, input) = (source.spec(), sink.spec());
     if passes_by(snarl, from, to) {
         asking.feed.report("A wire inside a group begins or ends at one of its nodes".to_owned());
@@ -239,10 +261,14 @@ pub(super) fn wire(asking: &mut Asking<'_>, snarl: &Snarl<Card>, from: OutPinId,
     }
 }
 
-/// Ask for the connection that a wire stands for to be removed.
-pub(super) fn unwire(asking: &mut Asking<'_>, snarl: &Snarl<Card>, from: OutPinId, to: InPinId) {
+/// Ask for what a wire stands for to be removed: a connection; or, of a wire to an output's
+/// own pin on `Group Output`, that the output is shown outside its group.
+pub(super) fn unwire(asking: &mut Asking<'_>, exposed: &mut Exposed, snarl: &Snarl<Card>, from: OutPinId, to: InPinId) {
     let (source, sink) = (&snarl[from.node].right[from.output], &snarl[to.node].left[to.input]);
-    asking.ask(Request::Disconnect { from: source.name(), to: sink.name() });
+    match &sink.port {
+        Port::Output(_) => _ = exposed.remove(&sink.name()),
+        Port::Input(_) => asking.ask(Request::Disconnect { from: source.name(), to: sink.name() }),
+    }
 }
 
 impl SnarlViewer<Card> for Viewer<'_> {
@@ -392,8 +418,10 @@ impl SnarlViewer<Card> for Viewer<'_> {
         mark.map(|_| glow(self.dark).color)
     }
 
+    /// `Group Output` has one pin more than there are ports on it: the last, where an output
+    /// is let go to be shown outside the group.
     fn inputs(&mut self, card: &Card) -> usize {
-        card.left.len()
+        card.left.len() + usize::from(matches!(card.kind, Kind::Exit { .. }))
     }
 
     fn outputs(&mut self, card: &Card) -> usize {
@@ -402,6 +430,14 @@ impl SnarlViewer<Card> for Viewer<'_> {
 
     fn show_input(&mut self, pin: &InPin, ui: &mut Ui, snarl: &mut Snarl<Card>) -> impl SnarlPin + 'static {
         let card = &snarl[pin.id.node];
+        if shows_outside(card, pin.id.input) {
+            let about = "Drag a wire from an output of this group to this pin, and the output is on the card of \
+                         the group, to be wired from outside, whatever hears it in here. A right click on the pin \
+                         it then has here takes it off again.";
+            ui.weak(SHOW_OUTSIDE).on_hover_text(about);
+            let color = if self.dimmed(card) { grey(self.dark) } else { plain(self.dark) };
+            return Pin { pin: PinInfo::circle().with_fill(color).with_wire_color(color), glows: None };
+        }
         self.row(ui, card, &card.left[pin.id.input])
     }
 
@@ -410,27 +446,31 @@ impl SnarlViewer<Card> for Viewer<'_> {
         self.row(ui, card, &card.right[pin.id.output])
     }
 
-    /// A wire being dragged only snaps to an input it could be connected to.
+    /// A wire being dragged only snaps to an input it could be connected to; and to the last
+    /// pin of `Group Output`, if it comes from the group.
     fn can_snap(&mut self, from: &OutPin, to: &InPin, snarl: &Snarl<Card>) -> bool {
+        if shows_outside(&snarl[to.id.node], to.id.input) {
+            return !passes_by(snarl, from.id, to.id);
+        }
         let output = snarl[from.id.node].right[from.id.output].spec();
         let input = snarl[to.id.node].left[to.id.input].spec();
         !passes_by(snarl, from.id, to.id) && graph::compatible(output, input)
     }
 
     fn connect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<Card>) {
-        wire(&mut self.asking, snarl, from.id, to.id);
+        wire(&mut self.asking, self.exposed, snarl, from.id, to.id);
     }
 
     fn disconnect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<Card>) {
-        unwire(&mut self.asking, snarl, from.id, to.id);
+        unwire(&mut self.asking, self.exposed, snarl, from.id, to.id);
     }
 
     fn drop_inputs(&mut self, pin: &InPin, snarl: &mut Snarl<Card>) {
-        pin.remotes.iter().for_each(|from| unwire(&mut self.asking, snarl, *from, pin.id));
+        pin.remotes.iter().for_each(|from| unwire(&mut self.asking, self.exposed, snarl, *from, pin.id));
     }
 
     fn drop_outputs(&mut self, pin: &OutPin, snarl: &mut Snarl<Card>) {
-        pin.remotes.iter().for_each(|to| unwire(&mut self.asking, snarl, pin.id, *to));
+        pin.remotes.iter().for_each(|to| unwire(&mut self.asking, self.exposed, snarl, pin.id, *to));
     }
 
     /// A click on a card selects what it stands for, and its details are

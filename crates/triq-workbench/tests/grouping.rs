@@ -701,3 +701,86 @@ fn a_port_that_a_draft_frees_inside_a_group_is_offered_on_the_card_of_the_group(
     picture(&mut harness, "draft-freed-ports.png");
     Ok(())
 }
+
+#[test]
+fn an_output_let_go_on_the_last_pin_of_group_output_is_shown_outside_the_group() -> triq::Result {
+    let _alone = alone();
+    let scene = Scene::new()?;
+    let (robot, desk) = (scene.robot.name().to_owned(), scene.desk.name().to_owned());
+    // The sensor and the filter are a group. The filter alone hears the sensor, inside it.
+    scene.robot.set_group("imu", "sensing")?;
+    scene.robot.set_group("smoother", "sensing")?;
+    let mut harness = open()?;
+    let outside = sorted(["/sensing".to_owned(), format!("{desk}/viewer")]);
+    assert!(until(&mut harness, |harness| cards(harness) == outside), "{:?}", cards(&harness));
+    harness.run_steps(4);
+    // So from outside, the card of the group has the filter's output, and not the sensor's.
+    assert!(shows(&harness, "smoother.smooth: Pose") && !shows(&harness, "imu.pose: Pose"));
+    // The outputs that are on the card of a group, or inside one on Group Output, by name.
+    let on = |harness: &Bench<'_>, exit: bool| -> Vec<String> {
+        let graph = harness.state().graph();
+        let card = graph.nodes().find(|card| match &card.kind {
+            Kind::Group { path, .. } => !exit && path == "sensing",
+            Kind::Exit { group } => exit && group == "sensing",
+            _ => false,
+        });
+        let card = card.expect("the card");
+        let pins = if exit { &card.left } else { &card.right };
+        pins.iter().filter(|pin| pin.runtime == robot).map(|pin| pin.name()).collect()
+    };
+    assert_eq!(on(&harness, false), [format!("{robot}/smoother/smooth")]);
+
+    // Inside the group, the last pin of Group Output says what it is for. The sensor's output
+    // is dragged there, as a wire is dragged to a pin.
+    let card = header(&harness, "sensing");
+    double_click(&mut harness, card);
+    assert_eq!(harness.state().inside(), Some("sensing"));
+    let slot = "let an output go here to show it outside";
+    assert!(shows(&harness, slot) && on(&harness, true).is_empty());
+    let (from, to) = (pin(&harness, "pose: Pose", true), pin(&harness, slot, false));
+    drag(&mut harness, from, to);
+    harness.run_steps(4);
+    // It is on Group Output now, with a wire to it, and the place to let another go is still
+    // there. Nothing was asked of any runtime: the filter hears the sensor as before.
+    assert_eq!(on(&harness, true), [format!("{robot}/imu/pose")]);
+    assert!(shows(&harness, "imu.pose: Pose") && shows(&harness, slot));
+    let wired = |harness: &Bench<'_>| {
+        let graph = harness.state().graph();
+        graph.wires().any(|(from, to)| {
+            let (source, sink) = (&graph[from.node], &graph[to.node]);
+            matches!(sink.kind, Kind::Exit { .. }) && source.output(from.output) == format!("{robot}/imu/pose")
+        })
+    };
+    assert!(wired(&harness) && harness.state().drafted().is_empty());
+    picture(&mut harness, "shown-outside-from-inside.png");
+    let heard = scene.robot.inventory().nodes.into_iter().find(|node| node.name == "smoother").expect("the filter");
+    assert_eq!(heard.inputs[0].sources[0].output, format!("{robot}/imu/pose"));
+
+    // Outside, the card of the group has both outputs: the sensor's can be wired from there.
+    harness.get_all_by_label("Exit Group").next().expect("the way out").click();
+    harness.run_steps(4);
+    assert_eq!(on(&harness, false), [format!("{robot}/imu/pose"), format!("{robot}/smoother/smooth")]);
+    assert!(shows(&harness, "imu.pose: Pose"));
+    picture(&mut harness, "shown-outside.png");
+
+    // It is kept with the layout: the next workbench shows it outside too.
+    let layout = harness.state().layout();
+    let mut again = open()?;
+    again.state_mut().arrange(&layout);
+    assert!(until(&mut again, |again| cards(again) == outside), "{:?}", cards(&again));
+    assert_eq!(on(&again, false), [format!("{robot}/imu/pose"), format!("{robot}/smoother/smooth")]);
+    drop(again);
+
+    // A right click on its pin on Group Output takes it back, as it takes a wire off a pin.
+    let card = header(&harness, "sensing");
+    double_click(&mut harness, card);
+    assert_eq!(harness.state().inside(), Some("sensing"));
+    let shown = pin(&harness, "imu.pose: Pose", false);
+    click(&mut harness, shown, PointerButton::Secondary);
+    harness.run_steps(4);
+    assert!(on(&harness, true).is_empty() && !wired(&harness) && shows(&harness, slot));
+    harness.get_all_by_label("Exit Group").next().expect("the way out").click();
+    harness.run_steps(4);
+    assert_eq!(on(&harness, false), [format!("{robot}/smoother/smooth")]);
+    Ok(())
+}
