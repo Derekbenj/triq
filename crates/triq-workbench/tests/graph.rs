@@ -3,10 +3,9 @@
 mod scene;
 use scene::*;
 use std::collections::BTreeSet;
-use std::time::Duration;
 use triq::prelude::*;
 use triq_workbench::egui::{Rect, pos2};
-use triq_workbench::graph::{self, Card, Place, Places, Reading};
+use triq_workbench::graph::{self, Card, Place, Places};
 use triq_workbench::snarl::Snarl;
 
 #[derive(Ports)]
@@ -176,72 +175,10 @@ fn tidying_puts_every_card_right_of_what_feeds_it() -> triq::Result {
 }
 
 #[test]
-fn rates_come_from_two_readings_of_the_counters() -> triq::Result {
-    let scene = Scene::new()?;
-    let (robot, desk) = (scene.robot.name(), scene.desk.name());
-    let (sent, received, passed_on, shown) = (
-        format!("{robot}/imu/pose"),
-        format!("{robot}/smoother/raw"),
-        format!("{robot}/smoother/smooth"),
-        format!("{desk}/viewer/pose"),
-    );
-    // A node with nothing connected to it, and nothing to send.
-    let _idle: FilterPorts = scene.robot.attach("idle")?;
-    let before = scene.inventories();
-    assert!(graph::rates(&before, &before).is_empty(), "one reading gives no rate");
-
-    for _ in 0..30 {
-        scene.imu.pose.send(Pose::default())?;
-    }
-    // How many samples the viewer has taken so far.
-    let count = |_: &str| scene.desk.inventory().nodes[0].inputs[0].sources[0].received;
-    assert!(wait_for(|| {
-        while scene.viewer.pose.recv().expect("recv").is_some() {}
-        count(&shown) == 30
-    }));
-
-    // Every runtime says when it read its own counters, and no two read them
-    // at the same moment. Here the desk (listed first) took a quarter of a
-    // second between its readings and the robot half a second.
-    let quarter = Duration::from_millis(250);
-    let after = later(&before, scene.inventories(), [quarter, 2 * quarter]);
-    let rates = graph::rates(&before, &after);
-    assert_eq!((rates[&sent], rates[&received], rates[&passed_on]), (60.0, 60.0, 60.0));
-    assert_eq!(rates[&shown], 120.0);
-    // Every port has a rate, whether or not anything passes through it.
-    assert_eq!((rates[&format!("{robot}/idle/raw")], rates[&format!("{robot}/idle/smooth")]), (0.0, 0.0));
-
-    // A port that was not there the first time has no rate yet.
-    let late: ImuPorts = scene.robot.attach("late")?;
-    late.pose.send(Pose::default())?;
-    let newer = later(&after, scene.inventories(), [quarter; 2]);
-    let rates = graph::rates(&after, &newer);
-    assert!(!rates.contains_key(&format!("{robot}/late/pose")));
-    assert_eq!(rates[&sent], 0.0, "and one that has gone quiet reads zero");
-
-    // A program that started again counts from nothing: its old readings say nothing about its new ones.
-    let mut restarted = newer.clone();
-    restarted.iter_mut().for_each(|inventory| inventory.pid += 1);
-    assert!(graph::rates(&after, &later(&after, restarted, [quarter; 2])).is_empty());
-    Ok(())
-}
-
-#[test]
-fn a_rate_is_timed_by_when_the_samples_were_sent() -> triq::Result {
-    // 29 samples between two readings half a second apart. Their send times
-    // say sixty a second; the time between the readings would say 58.
-    let before = Reading { count: 100, sent_ns: 5_000_000_000, taken_ns: 9_000_000_000 };
-    let sent_ns = before.sent_ns + 29 * 1_000_000_000 / 60;
-    let now = Reading { count: 129, sent_ns, taken_ns: before.taken_ns + 500_000_000 };
-    assert!((29.0 / graph::seconds_between(&before, &now) - 60.0).abs() < 1e-6);
-    // A runtime too old to say when samples were sent is timed by its readings.
-    let old = |reading: Reading| Reading { sent_ns: 0, ..reading };
-    assert_eq!(29.0 / graph::seconds_between(&old(before), &old(now)), 58.0);
-    // With nothing new, the time that passed is the time between the readings.
-    let idle = Reading { count: 100, taken_ns: now.taken_ns, ..before };
-    assert_eq!(graph::seconds_between(&before, &idle), 0.5);
-
-    // The rates beside the pins are worked out this way: for an output, and for each output an input hears.
+fn a_chart_times_a_rate_by_when_the_samples_were_sent() -> triq::Result {
+    // 29 samples between two readings half a second apart. Their send times say sixty a
+    // second; the time between the readings would say 58. `triq::rates` goes by the first,
+    // and so do the points a chart draws.
     let scene = Scene::new()?;
     scene.imu.pose.send(Pose::default())?;
     assert!(wait_for(|| scene.viewer.pose.recv().expect("recv").is_some()));
@@ -255,19 +192,9 @@ fn a_rate_is_timed_by_when_the_samples_were_sent() -> triq::Result {
             {
                 (source.received, source.sent_ns) = (source.received + 29, source.sent_ns + 29 * 1_000_000_000 / 60);
             }
-            for output in node.outputs.iter_mut().filter(|output| output.sent_ns > 0) {
-                (output.sent, output.sent_ns) = (output.sent + 29, output.sent_ns + 29 * 1_000_000_000 / 60);
-            }
         }
     }
-    let rates = graph::rates(&first, &second);
-    let (robot, desk) = (scene.robot.name(), scene.desk.name());
-    for port in [format!("{robot}/imu/pose"), format!("{robot}/smoother/raw"), format!("{desk}/viewer/pose")] {
-        assert!((rates[&port] - 60.0).abs() < 1e-6, "{port}: {}", rates[&port]);
-    }
-    assert_eq!(rates[&format!("{desk}/viewer/image")], 0.0, "an input that nothing is connected to reads zero");
-
-    // And so are the points a chart draws.
+    let robot = scene.robot.name();
     let mut history = triq_workbench::history::History::default();
     history.record(&first);
     history.record(&second);

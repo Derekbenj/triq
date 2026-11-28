@@ -13,7 +13,6 @@
 //!
 //! What was asked for shows a moment later, in what the runtimes report
 //! next. [`Feed::settled`] says whether that moment has passed.
-use crate::graph;
 use crate::history::History;
 use crate::signals::{Signals, ended};
 use serde_json::Value;
@@ -161,7 +160,7 @@ impl Feed {
                             recorded = Some(Instant::now());
                         }
                         if rated.0.elapsed() >= RATES {
-                            *shared.rates.lock().unwrap() = Arc::new(graph::rates(&rated.1, &found));
+                            *shared.rates.lock().unwrap() = Arc::new(triq::rates(&rated.1, &found));
                             rated = (Instant::now(), found.clone());
                         }
                         *shared.inventories.lock().unwrap() = found;

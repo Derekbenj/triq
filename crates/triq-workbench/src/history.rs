@@ -6,10 +6,9 @@
 //! The machine may be read many times a second, and every reading makes a
 //! point. A rate is taken over the half second before it, and timed by when
 //! the samples were sent, so that a steady stream draws a steady line.
-use crate::graph::{Reading, seconds_between};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
-use triq::Inventory;
+use triq::{Inventory, Reading, seconds_between};
 
 /// An input and one output it hears. Both are `runtime/node/port`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
