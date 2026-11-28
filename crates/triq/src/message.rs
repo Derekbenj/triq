@@ -7,7 +7,7 @@ use crate::raw::{PubSub, Publisher, PublisherBuilder, RawLoan, RawSample, Servic
 use crate::{Fields, Layout, PortOptions, Result};
 use iceoryx2::port::{BackpressureAction, BackpressureInfo};
 use iceoryx2::prelude::{AllocationStrategy, BackpressureStrategy, IceoryxSend, PortName, ZeroCopySend};
-use iceoryx2::service::builder::publish_subscribe::PublishSubscribeOpenError;
+use iceoryx2::service::builder::publish_subscribe::{PublishSubscribeOpenError, PublishSubscribeOpenOrCreateError};
 use iceoryx2::service::static_config::message_type_details::{TypeDetail, TypeVariant};
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Display, Formatter};
@@ -100,7 +100,9 @@ pub trait Payload: Debug + ZeroCopySend + IceoryxSend + 'static {
         service: ServiceBuilder<Self, H>,
     ) -> std::result::Result<PubSub<Self, H>, PublishSubscribeOpenError>;
     #[doc(hidden)]
-    fn open_or_create<H: Header>(service: ServiceBuilder<Self, H>) -> Result<PubSub<Self, H>>;
+    fn open_or_create<H: Header>(
+        service: ServiceBuilder<Self, H>,
+    ) -> std::result::Result<PubSub<Self, H>, PublishSubscribeOpenOrCreateError>;
     #[doc(hidden)]
     fn receive<H: Header>(subscriber: &Subscriber<Self, H>) -> Result<Option<RawSample<Self, H>>>;
     #[doc(hidden)]
@@ -119,8 +121,10 @@ macro_rules! shared_hooks {
         ) -> std::result::Result<PubSub<Self, H>, PublishSubscribeOpenError> {
             service.open()
         }
-        fn open_or_create<H: Header>(service: ServiceBuilder<Self, H>) -> Result<PubSub<Self, H>> {
-            Ok(service.open_or_create()?)
+        fn open_or_create<H: Header>(
+            service: ServiceBuilder<Self, H>,
+        ) -> std::result::Result<PubSub<Self, H>, PublishSubscribeOpenOrCreateError> {
+            service.open_or_create()
         }
         fn receive<H: Header>(subscriber: &Subscriber<Self, H>) -> Result<Option<RawSample<Self, H>>> {
             Ok(subscriber.receive()?)

@@ -14,6 +14,7 @@ mod workers;
 use crate::Result;
 use crate::node::Slot;
 use crate::raw::{IpcNode, Listener, Notifier, Svc};
+use crate::unfinished::opened;
 use iceoryx2::prelude::{CallbackProgression, ServiceName, SignalHandlingMode, WaitSetAttachmentId, WaitSetBuilder};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -58,8 +59,8 @@ impl Executor {
     /// waits, and hands each ready node to one of that many worker threads.
     /// With `polling` it never sleeps.
     pub fn start(ipc: &IpcNode, runtime: &str, name: &str, workers: usize, polling: bool) -> Result<Self> {
-        let service =
-            ipc.service_builder(&ServiceName::new(&format!("{runtime}/_executor/{name}"))?).event().open_or_create()?;
+        let wake_ups = ServiceName::new(&format!("{runtime}/_executor/{name}"))?;
+        let service = opened(ipc, &wake_ups, || ipc.service_builder(&wake_ups).event().open_or_create())?;
         let listener = service.listener_builder().create()?;
         let shared = Arc::new(Shared {
             slots: Mutex::new(Vec::new()),

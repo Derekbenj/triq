@@ -61,6 +61,7 @@ mod rates;
 mod raw;
 mod remote;
 mod runtime;
+mod unfinished;
 
 pub use error::{Error, Result};
 pub use fields::{Field, Fields, Layout, Scalar, member};

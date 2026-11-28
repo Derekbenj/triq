@@ -3,6 +3,7 @@ use super::{NodeGuard, PortOptions, PortSpec};
 use crate::inventory::OutputInfo;
 use crate::message::{Headed, now_ns};
 use crate::raw::{IpcNode, Notifier, PubSub, Publisher, RawLoan};
+use crate::unfinished::opened;
 use crate::{Error, Fields, Header, Layout, Payload, Result, Stamp};
 use iceoryx2::port::SendError;
 use iceoryx2::prelude::{PortFactory, PortName, ServiceName, ZeroCopySend};
@@ -162,23 +163,22 @@ impl<T: Payload + ?Sized, H: Header> Shared<T, H> {
         // The wake-up service comes first, so an input that finds the data service finds both.
         // A node that takes the name of another reopens the services that the inputs of the
         // other still hold, for the moment it takes them to let go.
-        let events = ipc
-            .service_builder(&name)
-            .event()
-            .max_listeners(subscribers)
-            .max_nodes(subscribers + 2)
-            .open_or_create()?;
-        let service = T::open_or_create(
-            ipc.service_builder(&name)
-                .publish_subscribe::<T>()
-                .user_header::<Headed<H>>()
-                .max_publishers(1)
-                .max_subscribers(subscribers)
-                .max_nodes(subscribers + 2)
-                .subscriber_max_buffer_size(options.queue.unwrap_or(T::DEFAULT_QUEUE))
-                .subscriber_max_borrowed_samples(options.hold.unwrap_or(DEFAULT_HOLD))
-                .enable_safe_overflow(options.reliable_ms.is_none()),
-        )?;
+        let events = opened(ipc, &name, || {
+            ipc.service_builder(&name).event().max_listeners(subscribers).max_nodes(subscribers + 2).open_or_create()
+        })?;
+        let service = opened(ipc, &name, || {
+            T::open_or_create(
+                ipc.service_builder(&name)
+                    .publish_subscribe::<T>()
+                    .user_header::<Headed<H>>()
+                    .max_publishers(1)
+                    .max_subscribers(subscribers)
+                    .max_nodes(subscribers + 2)
+                    .subscriber_max_buffer_size(options.queue.unwrap_or(T::DEFAULT_QUEUE))
+                    .subscriber_max_borrowed_samples(options.hold.unwrap_or(DEFAULT_HOLD))
+                    .enable_safe_overflow(options.reliable_ms.is_none()),
+            )
+        })?;
         Ok(Self {
             name: name.to_string(),
             publisher: T::publisher(&service, &PortName::new(port)?, options)?,
