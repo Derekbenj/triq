@@ -14,6 +14,8 @@ readme = "README.md"
 # that carries fixes for macOS. A crate on crates.io may only name crates that are there, so
 # the published triq names the release; see "Platforms" in the README.
 iceoryx2 = { version = "0.10.0", git = "https://github.com/Derekbenj/iceoryx2.git", rev = "638d936394bc5ceff3462c23dbcb4b7c220a040e" }
+# What iceoryx2 logs through, of the same fork: a test of triq follows what it does by its log.
+iceoryx2-log = { version = "0.10.0", git = "https://github.com/Derekbenj/iceoryx2.git", rev = "638d936394bc5ceff3462c23dbcb4b7c220a040e" }
 serde = { version = "1", features = ["derive"] }
 # A node's settings are shown as text and sent back as text. Read exactly, a number comes back
 # the number it was; without this, some come back one step of rounding away.

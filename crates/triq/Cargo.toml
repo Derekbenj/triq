@@ -19,3 +19,5 @@ triq-macros.workspace = true
 [dev-dependencies]
 # How long a thread has had a processor for: what tells a pool that polls from one that sleeps.
 cpu-time = "1"
+# Lets a test be told each step iceoryx2 takes, to end a program in the middle of one.
+iceoryx2-log.workspace = true

@@ -4932,6 +4932,7 @@ version = "0.2.0"
 dependencies = [
  "cpu-time",
  "iceoryx2",
+ "iceoryx2-log",
  "regex-lite",
  "serde",
  "serde_json",
