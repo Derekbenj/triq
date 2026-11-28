@@ -858,18 +858,34 @@ and Windows, Ctrl takes the place of `Cmd`; on a Mac it works as well.
   as usual, and on no chart until it is dragged onto one. The `×` beside a name removes that line.
 - `Show the last`, written on every chart, sets how many seconds of the past that chart shows, up
   to the one hour that is kept. A new chart shows thirty.
-- The top and bottom of a chart are always the largest and the smallest value in view, written at
-  its right edge. Hover over a chart to read the value of every line at that moment. `Reverse`
-  `y` turns the chart upside down: the smallest value is at the top.
+- A chart of numbers over time reaches from one round value to another that take in what it
+  shows, written at its right edge: the one at its top and the one at its bottom. It keeps to
+  them. A value that would go outside widens it on that side, to a round value again, and it
+  does not narrow by itself, so its lines do not swell and shrink as values come and go.
+  `Snap`, in the row over the charts, has every chart reach from the smallest value in view to
+  the largest instead, whatever those are at each moment.
+- The pointer scales a chart by hand, whether the charts go on or are held still. The wheel
+  zooms its values about the value under the pointer. With Shift held it zooms the time: about
+  the moment under the pointer on a chart that is held, and on one that goes on, which ends at
+  the present, it is more or less of the past. A pinch zooms both. Two fingers on a trackpad, or
+  a drag, carry the chart: up and down through its values, and a chart that is held through
+  time as well. On a system that does not say whether a wheel or fingers scroll, it is taken
+  for a wheel. A chart that was scaled by hand stays as it was put, whatever comes into view,
+  and its `Fit values` is lit: that button, or two clicks on the chart, fits it again.
+- `Grid`, in the same row, draws lines across every chart of numbers over time at round values
+  and up it at round times, each with its number: how long before the present, or before the
+  pause. The chart then says those in the place of the values at its top and bottom.
+- Hover over a chart to read the value of every line at that moment. `Reverse` `y` turns the
+  chart upside down: the smallest value is at the top. `Grid`, `Snap` and what was scaled by
+  hand are kept with the layout.
 - `Pause`, in the row over the charts, holds every chart at that moment: it ends there, and not at
   the present. Nothing else stops. The runtimes are read and the messages taken as before, and
   what came in meanwhile is on the charts when `Pause` is pressed again.
-- A chart of numbers over time that is held is looked around in. Drag it to go back in time, and
-  forward again; the wheel, or a pinch, zooms about the moment under the pointer; and the two
-  boxes written on it, `From` and `to`, say how long before the pause it begins and ends, and
-  are set there. It shows nothing from after the pause or from before what is kept, and no less
-  than a twentieth of a second. Its top and bottom are the largest and the smallest value in
-  what it shows, as always.
+- A chart of numbers over time that is held is looked around in. Drag it, or carry it with two
+  fingers, to go back in time, and forward again; the wheel with Shift held, or a pinch, zooms
+  about the moment under the pointer; and the two boxes written on it, `From` and `to`, say how
+  long before the pause it begins and ends, and are set there. It shows nothing from after the
+  pause or from before what is kept, and no less than a twentieth of a second.
 - `Record` writes down what comes in, for as long as it is on: also while the charts are held
   still, and while their window is closed. A recording is a folder of its own with a file for
   each topic, `robot.imu.pose.csv` for `robot/imu/pose`: a first line that names the columns,

@@ -1,6 +1,6 @@
 //! Looking around in a chart of numbers over time. `Pause` holds the charts where they are,
 //! while what comes in is kept as before; a chart that is held is dragged through time, zoomed
-//! with the wheel about the pointer, or told from when to when it shows.
+//! in time about the pointer by the wheel with Shift held, or told from when to when it shows.
 #[path = "support/charts.rs"]
 mod charts;
 #[path = "support/scene.rs"]
@@ -8,7 +8,7 @@ mod scene;
 #[path = "support/window.rs"]
 mod window;
 use charts::*;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use scene::*;
 use triq_workbench::charts::{Charts, Trace, looked};
 use triq_workbench::egui::{self, accesskit::Role};
@@ -30,25 +30,6 @@ fn a_window_of_time_is_moved_and_zoomed_within_what_is_kept() {
     assert_eq!(looked((40.0, 60.0), 0.0, 0.01, 0.5, kept), (0.0, 100.0));
     let (since, until) = looked((40.0, 60.0), 0.0, 1e9, 0.5, kept);
     assert!(((until - since) - 0.05).abs() < 1e-9 && since < 50.0 && 50.0 < until, "{since} to {until}");
-}
-
-/// How long before the pause a chart says its left and its right edge are.
-fn edges(harness: &Window<'_>, chart: &str) -> (f64, f64) {
-    let room = room(harness, chart);
-    // What is written is the value of what it is written in.
-    let words = |said: &egui_kittest::Node<'_>| {
-        said.accesskit_node().value().or(said.accesskit_node().label()).unwrap_or_default()
-    };
-    let said = harness.query_all_by_label_contains("the pause").filter(|said| room.contains(said.rect().center()));
-    // Over the chart, after its two boxes, the same words stand alone.
-    let mut said: Vec<_> =
-        said.filter(|said| said.accesskit_node().role() == Role::Label && words(said) != "before the pause").collect();
-    said.sort_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
-    let before = |said: &egui_kittest::Node<'_>| {
-        words(said).split(' ').next().and_then(|seconds| seconds.parse().ok()).unwrap_or(0.0)
-    };
-    assert_eq!(said.len(), 2, "a chart that is held says when both its edges are");
-    (before(&said[0]), before(&said[1]))
 }
 
 #[test]
@@ -82,16 +63,10 @@ fn a_chart_that_is_paused_stays_where_it_is_and_is_looked_around_in() -> triq::R
         "{left} to {right}"
     );
 
-    // The wheel zooms about the pointer: in the middle, both edges come nearer to it.
-    harness.hover_at(at.center());
-    harness.event(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: egui::vec2(0.0, 200.0),
-        phase: egui::TouchPhase::Move,
-        modifiers: egui::Modifiers::NONE,
-        source: egui::MouseWheelSource::Unknown,
-    });
-    harness.run_steps(12);
+    // With Shift held, the wheel zooms the time about the pointer: in the middle, both edges
+    // come nearer to it.
+    let (wheel, turned) = (egui::MouseWheelSource::Wheel, egui::vec2(0.0, 200.0));
+    scroll(&mut harness, at.center(), wheel, turned, egui::Modifiers::SHIFT);
     let (nearer_left, nearer_right) = edges(&harness, "Chart 1");
     assert!(nearer_left < left - 2.0 && nearer_right > right + 2.0, "{nearer_left} to {nearer_right}");
     let middle = |left: f64, right: f64| (left + right) / 2.0;

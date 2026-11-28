@@ -231,6 +231,26 @@ pub fn key<State>(harness: &mut Harness<'_, State>, modifiers: egui::Modifiers, 
     harness.run_steps(4);
 }
 
+/// Scroll with the pointer at a place, by so many points of the screen: with a wheel, or with
+/// two fingers on a trackpad, as the system says which it is, and with some keys held. The
+/// turn of a wheel is smoothed over a few frames, which are all drawn.
+pub fn scroll<State>(
+    harness: &mut Harness<'_, State>,
+    at: egui::Pos2,
+    source: egui::MouseWheelSource,
+    delta: egui::Vec2,
+    held: egui::Modifiers,
+) {
+    harness.hover_at(at);
+    harness.run_steps(2);
+    harness.event(egui::Event::ModifiersChanged(held));
+    let (unit, phase) = (egui::MouseWheelUnit::Point, egui::TouchPhase::Move);
+    harness.event(egui::Event::MouseWheel { unit, delta, phase, source, modifiers: held });
+    harness.run_steps(12);
+    harness.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    harness.run_steps(2);
+}
+
 /// Two clicks in quick succession. The harness lets a quarter of a second
 /// pass with every frame it draws, which is too slow for that: time stands
 /// still meanwhile.

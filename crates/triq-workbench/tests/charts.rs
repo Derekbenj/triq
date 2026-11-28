@@ -28,24 +28,6 @@ const KEPT: &str = r#"{"panes":{"id":14635840284022990772,"root":2,"tiles":{"nex
     "2":{"Container":{"Tabs":{"children":[1],"active":1}}}},"invisible":[]},"height":null,"width":null},
     "made":1,"seconds":45.0,"listed":true}"#;
 
-/// The filter's input heard 160, 120, 40 and then 80 samples in four
-/// stretches of two seconds: 80, 60, 20 and 40 a second, the last just now.
-fn history(scene: &Scene) -> triq::Result<History> {
-    let mut history = History::default();
-    let mut reading = scene.inventories();
-    history.record(&reading);
-    for samples in [160, 120, 40, 80] {
-        for _ in 0..samples {
-            scene.imu.pose.send(Pose::default())?;
-            // Taken one at a time, so that the filter and the viewer both keep up.
-            assert!(wait_for(|| scene.viewer.pose.recv().expect("recv").is_some()));
-        }
-        reading = later(&reading, scene.inventories(), [Duration::from_secs(2); 2]);
-        history.record(&reading);
-    }
-    Ok(history)
-}
-
 #[test]
 fn numbers_of_connections_are_dragged_onto_charts() -> triq::Result {
     let _alone = alone();
@@ -106,7 +88,9 @@ fn numbers_of_connections_are_dragged_onto_charts() -> triq::Result {
     let line = format!("{filtered} rate");
     assert!(shows(&harness, &line), "the chart names what it draws");
     assert!(empty(&harness).is_empty());
-    // Top and bottom are the largest and smallest value in view: the last thirty seconds hold them all.
+    // The charts are told to snap, so that what a chart shows is read off its top and bottom:
+    // those are the largest and smallest value in view. The last thirty seconds hold them all.
+    snap(&mut harness);
     assert!(
         shows(&harness, "80.0") && shows(&harness, "20.0") && shows(&harness, "30 s ago") && shows(&harness, "now")
     );
@@ -659,6 +643,8 @@ fn what_comes_with_every_message_is_drawn_up_to_the_present() -> triq::Result {
     // A report comes every tenth of a second and takes a moment to arrive. So its line is
     // drawn a little behind the present, where it always has a point to run on to: a
     // twentieth of a second after the newest reading, the line is on its way up to it.
+    // The charts snap, and say at their top the largest value in view as it is.
+    snap(&mut harness);
     assert!(shows(&harness, "77.0") && !shows(&harness, "80.0"));
     harness.state_mut().now = reported + 0.2;
     harness.run_steps(2);
@@ -668,6 +654,8 @@ fn what_comes_with_every_message_is_drawn_up_to_the_present() -> triq::Result {
     let height = "translation[1]";
     harness.state_mut().charts = Charts::default();
     harness.state_mut().charts.add(1, Trace::Inside { topic: sensor.clone(), number: height.to_owned() });
+    harness.run_steps(2);
+    snap(&mut harness);
     let pose = |y: f32| Pose { translation: [0.0, y, 0.0], ..Pose::default() };
     let read = wait_for(|| {
         scene.imu.pose.send(pose(1.0)).expect("send");
@@ -701,7 +689,9 @@ fn each_chart_shows_as_much_of_the_past_as_it_is_told() -> triq::Result {
     harness.state_mut().charts.add(2, rate);
     harness.run_steps(3);
 
-    // A chart begins with the last thirty seconds, which hold the 80 of six seconds ago.
+    // A chart begins with the last thirty seconds, which hold the 80 of six seconds ago. The
+    // charts snap: each says at its top the largest value in view, as it is.
+    snap(&mut harness);
     for chart in ["Chart 1", "Chart 2"] {
         assert!(written_on(&harness, chart, "30 s ago") && written_on(&harness, chart, "80.0"), "{chart}");
     }

@@ -2,6 +2,16 @@
 
 ## Not yet released
 
+- **A chart's values are steady, scaled by hand, or snapped; and a grid can be drawn.** A chart
+  of numbers over time reaches from one round value to another that take in what it shows,
+  widens for a value that would go outside, and does not narrow by itself. Before, its top and
+  bottom were the largest and the smallest value in view at every moment: `Snap`, in the row
+  over the charts, has them so again. The wheel zooms a chart's values and, with Shift held,
+  its time; a pinch zooms both; two fingers on a trackpad, or a drag, carry it: while the
+  charts go on as well as while they are held still. What was scaled by hand stays until `Fit
+  values`, or two clicks on the chart. `Grid` draws lines at round values and times, each with
+  its number. All of it is kept with the layout. On a chart that is held still the wheel alone
+  zoomed the time before: that takes Shift now.
 - **The workbench's charts are held still and looked around in, and what comes in is
   recorded.** `Pause` holds the charts at a moment while everything goes on being read: a chart
   of numbers over time is then dragged through time, zoomed with the wheel, or told from when

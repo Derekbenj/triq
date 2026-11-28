@@ -150,6 +150,81 @@ pub fn arranging(scene: &Scene, charts: Charts) -> triq::Result<Window<'static>>
     Ok(open(Shown { charts, history, signals: Signals::start()?, now }))
 }
 
+/// The filter's input heard 160, 120, 40 and then 80 samples in four
+/// stretches of two seconds: 80, 60, 20 and 40 a second, the last just now.
+pub fn history(scene: &Scene) -> triq::Result<History> {
+    let mut history = History::default();
+    let mut reading = scene.inventories();
+    history.record(&reading);
+    for samples in [160, 120, 40, 80] {
+        for _ in 0..samples {
+            scene.imu.pose.send(Pose::default())?;
+            // Taken one at a time, so that the filter and the viewer both keep up.
+            assert!(wait_for(|| scene.viewer.pose.recv().expect("recv").is_some()));
+        }
+        reading = later(&reading, scene.inventories(), [Duration::from_secs(2); 2]);
+        history.record(&reading);
+    }
+    Ok(history)
+}
+
+/// Press the button over the charts that has every chart reach from the lowest value in view
+/// to the highest, or lets go of it. A chart then says exactly what is in view, at its top and
+/// at its bottom.
+pub fn snap(harness: &mut Window<'_>) {
+    harness.get_by_role_and_label(Role::Button, "Snap").click();
+    harness.run_steps(3);
+}
+
+/// What is written in something that is drawn: of a label, that is its value.
+pub fn words(written: &Node<'_>) -> String {
+    let node = written.accesskit_node();
+    node.value().or(node.label()).unwrap_or_default()
+}
+
+/// The values that a chart of numbers over time says, at its right edge, from the top down:
+/// the one at its top and the one at its bottom, or those of its grid.
+pub fn values(harness: &Window<'_>, chart: &str) -> Vec<(f64, f32)> {
+    let room = room(harness, chart);
+    let at_the_edge = |written: &Node<'_>| {
+        let place = written.rect();
+        room.contains(place.center()) && place.right() > room.right() - 6.0
+    };
+    let said = harness.query_all_by_role(Role::Label).filter(at_the_edge);
+    let mut said: Vec<(f64, f32)> =
+        said.filter_map(|said| Some((words(&said).parse().ok()?, said.rect().center().y))).collect();
+    said.sort_by(|a, b| a.1.total_cmp(&b.1));
+    said
+}
+
+/// From which value at its bottom to which at its top a chart says it reaches.
+pub fn reach(harness: &Window<'_>, chart: &str) -> (f64, f64) {
+    let said = values(harness, chart);
+    assert_eq!(said.len(), 2, "a chart says the value at its top and the one at its bottom: {said:?}");
+    (said[1].0, said[0].0)
+}
+
+/// How much of the past a chart says it shows, in the box on it.
+pub fn past(harness: &Window<'_>, chart: &str) -> f64 {
+    let room = room(harness, chart);
+    let past = harness.query_all_by_role(Role::SpinButton).find(|number| room.contains(number.rect().center()));
+    past.expect("a box on the chart").accesskit_node().numeric_value().expect("a number in it")
+}
+
+/// How long before the pause a chart that is held still says its left and its right edge are:
+/// under the edges, at its foot. What is under the pointer says when it is in the same words.
+pub fn edges(harness: &Window<'_>, chart: &str) -> (f64, f64) {
+    let room = room(harness, chart);
+    let foot = egui::Rect::from_min_max(egui::pos2(room.left(), room.bottom() - 24.0), room.max);
+    let said = harness.query_all_by_label_contains("the pause").filter(|said| foot.contains(said.rect().center()));
+    let mut said: Vec<_> = said.filter(|said| said.accesskit_node().role() == Role::Label).collect();
+    said.sort_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
+    let before =
+        |said: &Node<'_>| words(said).split(' ').next().and_then(|seconds| seconds.parse().ok()).unwrap_or(0.0);
+    assert_eq!(said.len(), 2, "a chart that is held says when both its edges are");
+    (before(&said[0]), before(&said[1]))
+}
+
 /// The colour a line on a chart is drawn in, as the button beside its name says it: `#rrggbbaa`.
 pub fn colour(harness: &Window<'_>, line: &str) -> String {
     let names = harness.get_by_label(line).parent().expect("the name's row");

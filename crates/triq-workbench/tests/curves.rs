@@ -322,8 +322,7 @@ fn a_chart_of_numbers_against_each_other_is_zoomed_moved_and_fitted() -> triq::R
     assert!((corners(&harness).1 - to - vec2(-60.0, 40.0)).length() < 1.5);
 
     // `Fit` has it show all there is again, from edge to edge: twice as far now as at first.
-    harness.get_by_label("Fit").click();
-    harness.run_steps(3);
+    fit(&mut harness);
     let (from, to) = corners(&harness);
     assert!((to - from - all / 2.0).length() < 1.0 && (from + all / 2.0 - middle).length() < 1.0);
 
@@ -340,7 +339,7 @@ fn a_chart_of_numbers_against_each_other_is_zoomed_moved_and_fitted() -> triq::R
 
     // Whatever its scale, a chart is given more room as ever, by dragging the line between it
     // and its neighbour. With one scale for both axes, it has one still.
-    harness.get_by_label("Fit").click();
+    fit(&mut harness);
     harness.get_by_label("1:1").click();
     harness.run_steps(3);
     let (before, border) = (room(&harness, "Chart 2"), name(&harness, "Chart 2").left_center() - vec2(2.0, 0.0));
@@ -678,8 +677,7 @@ fn three_numbers_of_one_message_are_drawn_in_space() -> triq::Result {
     harness.run_steps(6);
     let nearer = corners(&harness);
     assert!((nearer.1 - nearer.0).length() > across.length() * 1.2);
-    harness.get_by_label("Fit").click();
-    harness.run_steps(3);
+    fit(&mut harness);
     let (from, to) = corners(&harness);
     assert!((to - from - across).length() < 0.5 && (from + across / 2.0 - middle).length() < 1.0);
 
