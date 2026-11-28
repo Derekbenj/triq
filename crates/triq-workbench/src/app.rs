@@ -599,13 +599,15 @@ impl Contents {
         // The box stays where it is, over the list as it is scrolled.
         ui.horizontal(|ui| {
             let label = ui.weak("Find");
-            let about = "List the runtimes that have every word typed here in their name or in their process";
+            let about = "List the runtimes that have every word typed here in their name or in their process. \
+                         A word is a pattern, as triq list --filter takes one: alpha|bravo is either";
             let words = egui::TextEdit::singleline(&mut self.find).hint_text("by name or process");
             ui.add(words.desired_width(f32::INFINITY)).labelled_by(label.id).on_hover_text(about);
         });
         ui.separator();
         let process = |inventory: &Inventory| format!("process {}", inventory.pid);
-        let found = |inventory: &&Inventory| crate::charts::found(&self.find, &inventory.runtime, &process(inventory));
+        let wanted = crate::search::Search::new(&self.find);
+        let found = |inventory: &&Inventory| wanted.finds(&inventory.runtime, &process(inventory));
         let found: Vec<&Inventory> = inventories.iter().filter(found).collect();
         column(ui, NARROWEST_LIST, |ui| {
             if inventories.is_empty() {

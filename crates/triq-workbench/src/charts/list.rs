@@ -2,7 +2,7 @@
 //!
 //! It is listed node by node. What a node hears and what it sends is folded
 //! away under its name until that is clicked, and a box searches the list by
-//! name: what is found is open.
+//! name, as [`Search`] does: what is found is open.
 //!
 //! A click on a number chooses it, and with the command key held it is one
 //! more of those that are chosen. With Shift held, every number of the list
@@ -15,6 +15,7 @@ use super::{Carried, Recorded, Trace, carried};
 use crate::colors::{Colors, dot};
 use crate::history::Stat;
 use crate::recording::{Recorder, What};
+use crate::search::Search;
 use crate::signals::Signals;
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{self, Color32, Ui};
@@ -35,14 +36,6 @@ pub fn runtime_of(name: &str) -> &str {
 /// The node that an entry of the list belongs to, `runtime/node`: its name without its port.
 pub fn node_of(name: &str) -> &str {
     name.rsplit_once('/').map_or(name, |(node, _)| node)
-}
-
-/// Whether an entry is among what is searched for: each word that was typed is somewhere in
-/// its name or in what is said under it, in capitals or not. With nothing typed, every entry is.
-pub fn found(search: &str, name: &str, about: &str) -> bool {
-    let (name, about) = (name.to_lowercase(), about.to_lowercase());
-    let has = |word: &str| name.contains(word) || about.contains(word);
-    search.to_lowercase().split_whitespace().all(has)
 }
 
 /// Which of two entries of the list comes first, by their names. The entries of a runtime
@@ -122,7 +115,9 @@ pub(super) fn numbers(
     });
     ui.horizontal(|ui| {
         let label = ui.weak("Search");
-        let about = "List what has every word typed here in its name: a runtime, a node, a port, or part of one";
+        let about = "List what has every word typed here in its name: a runtime, a node, a port, or part of one. \
+                     A word is a pattern, as triq list --filter takes one: alpha|bravo is either, ^robot/ what \
+                     begins so, pose$ what ends so";
         let words = egui::TextEdit::singleline(search).hint_text("by name").desired_width(f32::INFINITY);
         ui.add(words).labelled_by(label.id).on_hover_text(about);
     });
@@ -136,8 +131,8 @@ pub(super) fn numbers(
         if listed.is_empty() {
             ui.weak("Nothing is running.");
         }
-        let searching = !search.trim().is_empty();
-        listed.retain(|(name, about, ..)| found(search, name, about));
+        let (searching, wanted) = (!search.trim().is_empty(), Search::new(search));
+        listed.retain(|(name, about, ..)| wanted.finds(name, about));
         if listed.is_empty() && searching {
             ui.weak("Nothing is called that.");
         }

@@ -19,6 +19,8 @@ triq-snarl.workspace = true
 egui_tiles = { version = "=0.18.0", default-features = false, features = ["serde"] }
 # The rules that panes are arranged by, shared with the windows that projects make for their views.
 triq-views.workspace = true
+# Reads each word typed into a box that searches a list as the pattern it is.
+regex-lite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

@@ -13,6 +13,7 @@ pub mod graph;
 pub mod history;
 pub mod reach;
 pub mod recording;
+pub mod search;
 pub mod settings;
 pub mod signals;
 

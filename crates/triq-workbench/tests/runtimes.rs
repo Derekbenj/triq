@@ -68,6 +68,12 @@ fn a_runtime_is_found_by_its_name_or_by_its_process() -> triq::Result {
     // Every word is to be found in one runtime: this name, of that process.
     find(&mut harness, &format!("{desk} {process}"));
     assert_eq!(listed(&harness), (false, true));
+    // A word is a pattern, as `triq list --filter` reads one: either runtime, or the one whose
+    // name ends so.
+    find(&mut harness, &format!("^({robot}|{desk})$"));
+    assert_eq!(listed(&harness), (true, true));
+    find(&mut harness, "desk$");
+    assert_eq!(listed(&harness), (false, true));
     // Another process, and words that no runtime has: neither is listed, which is said.
     find(&mut harness, &format!("process {}", process + 1));
     assert_eq!(listed(&harness), (false, false));

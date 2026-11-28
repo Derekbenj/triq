@@ -136,6 +136,11 @@ fn the_list_is_searched_by_name_and_what_is_found_is_open() -> triq::Result {
     search(&mut harness, &format!("RAW {}", robot.to_uppercase()));
     assert_eq!((nodes(&harness), shown(&harness)), ([false, true, false], [false, true, false, false]));
 
+    // A word is a pattern, as `triq list --filter` reads one: here what the robot sends, by
+    // where its name begins and the two ways it may end.
+    search(&mut harness, &format!("^{robot}/.*/(pose|smooth)$"));
+    assert_eq!((nodes(&harness), shown(&harness)), ([true, true, false], [true, false, true, false]));
+
     // What is found can be folded away, and is dragged onto a chart as ever.
     search(&mut harness, &sensor);
     let (rate, chart) = (grab(&mut harness, &entries[0], "rate"), empty(&harness)[0]);
