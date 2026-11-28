@@ -2,6 +2,12 @@
 
 ## Not yet released
 
+- **An input is shown outside its group though something inside feeds it.** As an output
+  is, below. Inside a group, `Group Input` now has one pin more, and a wire dragged from an
+  input to it puts that input on the card of the group, to be fed from outside as well as
+  from inside. `Group Input` is there in every group for that, also where the group hears
+  nothing from outside. A right click takes the input off again, and which are shown is kept
+  with the layout, beside the outputs.
 - **An output is shown outside its group though something inside hears it.** The card of a
   group has the ports that are connected to nothing or to something outside: an output that a
   node of the same group hears was not on it, and could be wired only from inside. Inside a

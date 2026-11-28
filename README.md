@@ -765,15 +765,19 @@ and Windows, Ctrl takes the place of `Cmd`; on a Mac it works as well.
 - A pin on one of those two cards is the port of a node outside the group, written `node.port`.
   Hover over it to see it in full, with its runtime. A wire from `Group Input` straight to
   `Group Output` is refused: it would connect nothing of the group.
-- An output that only something inside the group hears is not on the group's card: a camera
-  whose pictures a view in the same group shows, say. To have it there all the same, drag a
-  wire from it to the last pin of `Group Output`, the one that says `let an output go here to
-  show it outside`. The output then has a pin of its own on `Group Output`, with that wire to
-  it, and from outside it is on the card of the group, and of every group around that one, to
-  be wired like any other; what hears it inside goes on hearing it. A right click on its pin
-  on `Group Output`, or on the wire, takes it off again. This asks nothing of a runtime, and a
-  draft does not hold it back: an output is there for whatever connects to it, and this is only
-  where the graph has a pin for it. It is kept with the layout, by the output's name.
+- A port that is connected only inside the group is not on the group's card: the pictures of
+  a camera that a view in the same group shows, say, or the input of a controller that a
+  follower in the same group feeds. To have it there all the same, drag a wire from it to the
+  last pin of a card for the outside. For an output that is the pin on `Group Output` that
+  says `let an output go here to show it outside`, and for an input the pin on `Group Input`
+  that says `let an input go here to show it outside`. The port then has a second pin on that
+  card, with that wire between the two, and from outside it is on the card of the group, and
+  of every group around that one, to be wired like any other; what is connected to it inside
+  stays connected. A right click on its pin on that card, or on the wire, takes it off again.
+  This asks nothing of a runtime, and a draft does not hold it back: a port is there for
+  whatever connects to it, and this is only where the graph has a pin for it. It is kept with
+  the layout, by the port's name. Both cards are in every group for this, also in a group
+  that nothing outside is connected with.
 - In a draft, a port whose last wire is cut counts as connected to nothing at once: it is offered
   on the card of its group, and on the two cards for the outside, with the glow of what is
   drafted. Cut a wire inside a group, step out, and both its ends are pins of the group's card,

@@ -784,3 +784,108 @@ fn an_output_let_go_on_the_last_pin_of_group_output_is_shown_outside_the_group()
     assert_eq!(on(&harness, false), [format!("{robot}/smoother/smooth")]);
     Ok(())
 }
+
+#[test]
+fn an_input_let_go_on_the_last_pin_of_group_input_is_shown_outside_the_group() -> triq::Result {
+    let _alone = alone();
+    let scene = Scene::new()?;
+    let (robot, desk) = (scene.robot.name().to_owned(), scene.desk.name().to_owned());
+    // The sensor and the filter are a group. The sensor feeds the filter, inside it. Outside
+    // is a second filter, which nothing is connected to.
+    scene.robot.spawn_kind("filter", "spare", Placement::Dedicated, json!(null))?;
+    scene.robot.set_group("imu", "sensing")?;
+    scene.robot.set_group("smoother", "sensing")?;
+    let mut harness = open()?;
+    let outside = sorted(["/sensing".to_owned(), format!("{robot}/spare"), format!("{desk}/viewer")]);
+    assert!(until(&mut harness, |harness| cards(harness) == outside), "{:?}", cards(&harness));
+    harness.run_steps(4);
+    // So from outside, the card of the group does not have the filter's input.
+    assert!(shows(&harness, "smoother.smooth: Pose") && !shows(&harness, "smoother.raw: Pose"));
+    // The filter's inputs that are on the card of the group, or inside it on Group Input, by name.
+    let on = |harness: &Bench<'_>, entry: bool| -> Vec<String> {
+        let graph = harness.state().graph();
+        let card = graph.nodes().find(|card| match &card.kind {
+            Kind::Group { path, .. } => !entry && path == "sensing",
+            Kind::Entry { group } => entry && group == "sensing",
+            _ => false,
+        });
+        let card = card.expect("the card");
+        let pins = if entry { &card.right } else { &card.left };
+        pins.iter().filter(|pin| pin.runtime == robot && pin.node == "smoother").map(|pin| pin.name()).collect()
+    };
+    assert!(on(&harness, false).is_empty());
+
+    // Inside the group, the last pin of Group Input says what it is for. The filter's input is
+    // dragged there, as a wire is dragged from a pin.
+    let card = header(&harness, "sensing");
+    double_click(&mut harness, card);
+    assert_eq!(harness.state().inside(), Some("sensing"));
+    let slot = "let an input go here to show it outside";
+    assert!(shows(&harness, slot) && on(&harness, true).is_empty());
+    let (from, to) = (pin(&harness, "raw: Pose", false), pin(&harness, slot, true));
+    drag(&mut harness, from, to);
+    harness.run_steps(4);
+    // It is on Group Input now, with a wire from there to it, and the place to let another go
+    // is still there. Nothing was asked of any runtime: the sensor alone feeds the filter, as before.
+    assert_eq!(on(&harness, true), [format!("{robot}/smoother/raw")]);
+    assert!(shows(&harness, "smoother.raw: Pose") && shows(&harness, slot));
+    let wired = |harness: &Bench<'_>| {
+        let graph = harness.state().graph();
+        graph.wires().any(|(from, to)| {
+            let (source, sink) = (&graph[from.node], &graph[to.node]);
+            matches!(source.kind, Kind::Entry { .. }) && sink.input(to.input) == format!("{robot}/smoother/raw")
+        })
+    };
+    assert!(wired(&harness) && harness.state().drafted().is_empty());
+    harness.remove_cursor();
+    harness.run_steps(3);
+    picture(&mut harness, "fed-from-outside-from-inside.png");
+    let fed = scene.robot.inventory().nodes.into_iter().find(|node| node.name == "smoother").expect("the filter");
+    let feeding: Vec<&str> = fed.inputs[0].sources.iter().map(|source| source.output.as_str()).collect();
+    assert_eq!(feeding, [format!("{robot}/imu/pose")]);
+
+    // Outside, the card of the group has that input, and it is wired there like any other: in a
+    // draft, the second filter is to feed it as well.
+    harness.get_all_by_label("Exit Group").next().expect("the way out").click();
+    harness.run_steps(4);
+    assert_eq!(on(&harness, false), [format!("{robot}/smoother/raw")]);
+    harness.get_by_label("Tidy").click();
+    harness.run_steps(4);
+    harness.get_by_label("Draft").click();
+    harness.run_steps(3);
+    let (from, to) = (pin(&harness, "smooth: Pose", true), pin(&harness, "smoother.raw: Pose", false));
+    drag(&mut harness, from, to);
+    harness.run_steps(3);
+    let join = Request::Connect { from: format!("{robot}/spare/smooth"), to: format!("{robot}/smoother/raw") };
+    assert_eq!(harness.state().drafted(), [join]);
+    harness.remove_cursor();
+    harness.run_steps(3);
+    picture(&mut harness, "fed-from-outside.png");
+    harness.get_by_label("Discard draft").click();
+    harness.run_steps(3);
+
+    // It is kept with the layout: the next workbench shows it outside too.
+    let layout = harness.state().layout();
+    let mut again = open()?;
+    again.state_mut().arrange(&layout);
+    assert!(until(&mut again, |again| cards(again) == outside), "{:?}", cards(&again));
+    assert_eq!(on(&again, false), [format!("{robot}/smoother/raw")]);
+    drop(again);
+    // The outputs are kept as they were before an input could be shown so, as a list of
+    // names, and a layout from then is read as before. The inputs are a list beside it.
+    let kept: serde_json::Value = serde_json::from_str(&layout).expect("a layout");
+    assert_eq!((&kept["exposed"], &kept["exposed_inputs"]), (&json!([]), &json!([format!("{robot}/smoother/raw")])));
+
+    // A right click on its pin on Group Input takes it back, as it takes a wire off a pin.
+    let card = header(&harness, "sensing");
+    double_click(&mut harness, card);
+    assert_eq!(harness.state().inside(), Some("sensing"));
+    let shown = pin(&harness, "smoother.raw: Pose", true);
+    click(&mut harness, shown, PointerButton::Secondary);
+    harness.run_steps(4);
+    assert!(on(&harness, true).is_empty() && !wired(&harness) && shows(&harness, slot));
+    harness.get_all_by_label("Exit Group").next().expect("the way out").click();
+    harness.run_steps(4);
+    assert!(on(&harness, false).is_empty());
+    Ok(())
+}

@@ -40,7 +40,7 @@ use eframe::egui::{self, Align, Color32, Key, Layout, Modifiers, Rect, Stroke, U
 use egui_tiles::{Behavior, Linear, LinearDir, SimplificationOptions, Tabs, TileId, Tiles, Tree, UiResponse};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use triq::{Inventory, NodeInfo};
@@ -76,7 +76,10 @@ struct Kept {
     colors: BTreeMap<String, Color32>,
     /// The outputs that are shown outside their groups. A layout from before there were any has none.
     #[serde(default)]
-    exposed: Exposed,
+    exposed: BTreeSet<String>,
+    /// The inputs that are. They could be shown so later than the outputs, and are kept beside them.
+    #[serde(default)]
+    exposed_inputs: BTreeSet<String>,
 }
 
 /// One of the windows within the window.
@@ -130,7 +133,7 @@ struct Contents {
     selected: Vec<String>,
     /// Where every card is, and where the cards of programs that are not running were.
     places: Places,
-    /// The outputs that are shown outside the groups their nodes are in, whatever hears them.
+    /// The ports that are shown outside the groups their nodes are in, whatever they are connected to.
     exposed: Exposed,
     colors: Colors,
     charts: Charts,
@@ -238,7 +241,7 @@ impl Workbench {
             inside: None,
             selected: Vec::new(),
             places: Places::new(),
-            exposed: Exposed::new(),
+            exposed: Exposed::default(),
             colors: Colors::default(),
             charts: Charts::default(),
             focus: Focus::Nothing,
@@ -307,7 +310,7 @@ impl Workbench {
     }
 
     /// How the windows and the charts are arranged, what is on the charts,
-    /// where the cards are, which colours were chosen and which outputs are
+    /// where the cards are, which colours were chosen and which ports are
     /// shown outside their groups, to be handed to [`Workbench::arrange`] by the next run.
     pub fn layout(&self) -> String {
         let Contents { charts, places, colors, exposed, .. } = &self.contents;
@@ -317,7 +320,8 @@ impl Workbench {
             "charts": charts,
             "cards": cards,
             "colors": colors,
-            "exposed": exposed,
+            "exposed": exposed.outputs,
+            "exposed_inputs": exposed.inputs,
         });
         kept.to_string()
     }
@@ -328,7 +332,9 @@ impl Workbench {
     /// colour, when something of those names is running, and they wait until
     /// then. What cannot be read as a layout changes nothing.
     pub fn arrange(&mut self, layout: &str) {
-        let Ok(Kept { windows, charts, cards, colors, exposed }) = serde_json::from_str(layout) else { return };
+        let Ok(Kept { windows, charts, cards, colors, exposed, exposed_inputs }) = serde_json::from_str(layout) else {
+            return;
+        };
         // Whatever wrote it, a workbench has its four windows.
         if Window::ALL.iter().all(|window| windows.tiles.find_pane(window).is_some()) {
             (self.windows, self.contents.charts) = (windows, charts);
@@ -338,6 +344,7 @@ impl Workbench {
                     drawn.pos = egui::pos2(*x, *y);
                 }
             }
+            let exposed = Exposed { outputs: exposed, inputs: exposed_inputs };
             (self.contents.places, self.contents.colors, self.contents.exposed) = (cards, Colors::default(), exposed);
             for (runtime, color) in colors {
                 self.contents.colors.choose(&runtime, Some(color));
@@ -954,7 +961,7 @@ impl Contents {
                 let nodes = self.grouping.iter().filter(|(_, of)| **of == group);
                 moves.extend(nodes.map(|(node, _)| (node.clone(), out.map(str::to_owned))));
                 let inner = self.grouping.values().filter_map(|of| graph::child(of, Some(&group)));
-                let inner: std::collections::BTreeSet<&str> = inner.collect();
+                let inner: BTreeSet<&str> = inner.collect();
                 inner.into_iter().for_each(|inner| moves.extend(self.moved(&graph::group_key(inner), out)));
             }
             Wish::Separate(cards) => {

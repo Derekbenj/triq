@@ -181,7 +181,7 @@ fn inside_a_group_two_more_cards_stand_for_the_outside() -> triq::Result {
     assert_eq!(lit, sorted(["/filtering".to_owned(), format!("{desk}/viewer"), format!("{robot}/imu")]));
 
     // A group that is all there is to its own wiring hears nothing from outside, and nothing out
-    // there hears it. Group Output is there all the same, with no pin: it is where an output
+    // there hears it. The two cards are there all the same, with no pin: they are where a port
     // of the group is let go, to be shown outside.
     let all = groups([
         (format!("{robot}/imu"), "all"),
@@ -189,8 +189,11 @@ fn inside_a_group_two_more_cards_stand_for_the_outside() -> triq::Result {
         (format!("{desk}/viewer"), "all"),
     ]);
     let cards = graph::cards(&scene.inventories(), &all, Some("all"));
-    assert_eq!(cards.iter().filter(|card| card.node().is_none()).map(Card::key).collect::<Vec<_>>(), ["//out/all"]);
-    assert_eq!(written(called(&cards, "//out/all")), [vec![], Vec::<String>::new()]);
+    let outside: Vec<String> = cards.iter().filter(|card| card.node().is_none()).map(Card::key).collect();
+    assert_eq!(outside, ["//in/all", "//out/all"]);
+    for card in outside {
+        assert_eq!(written(called(&cards, &card)), [vec![], Vec::<String>::new()]);
+    }
     Ok(())
 }
 
@@ -204,10 +207,10 @@ fn an_output_that_is_shown_outside_its_group_is_on_the_groups_card_whatever_hear
     let drawn = |groups: &Groups, inside: Option<&str>, shown: &Exposed| {
         graph::cards_with(&scene.inventories(), groups, inside, &Cut::new(), shown)
     };
-    let nothing = Exposed::new();
+    let nothing = Exposed::default();
     assert_eq!(written(called(&drawn(&sensing, None, &nothing), "/sensing"))[1], ["smoother.smooth: Pose"]);
     // Shown outside, it is, beside what the group sends out anyway.
-    let shown: Exposed = [format!("{robot}/imu/pose")].into();
+    let shown = Exposed { outputs: [format!("{robot}/imu/pose")].into(), ..Exposed::default() };
     let cards = drawn(&sensing, None, &shown);
     assert_eq!(written(called(&cards, "/sensing"))[1], ["imu.pose: Pose", "smoother.smooth: Pose"]);
     // Nothing out there hears it yet: the one wire that leaves the group is the filter's.
@@ -258,6 +261,101 @@ fn an_output_that_is_shown_outside_its_group_is_on_the_groups_card_whatever_hear
 }
 
 #[test]
+fn an_input_that_is_shown_outside_its_group_is_on_the_groups_card_whatever_feeds_it() -> triq::Result {
+    let scene = Scene::new()?;
+    let (robot, desk) = (scene.robot.name().to_owned(), scene.desk.name().to_owned());
+    // The sensor and the filter are a group. The sensor feeds the filter, inside the group:
+    // that is the group's own affair, and the filter's input is not on its card.
+    let sensing = groups([(format!("{robot}/imu"), "sensing"), (format!("{robot}/smoother"), "sensing")]);
+    let drawn = |groups: &Groups, inside: Option<&str>, shown: &Exposed| {
+        graph::cards_with(&scene.inventories(), groups, inside, &Cut::new(), shown)
+    };
+    let nothing = Exposed::default();
+    assert_eq!(written(called(&drawn(&sensing, None, &nothing), "/sensing"))[0], Vec::<String>::new());
+    // Shown outside, it is, to be fed from out there as well.
+    let shown = Exposed { inputs: [format!("{robot}/smoother/raw")].into(), ..Exposed::default() };
+    let cards = drawn(&sensing, None, &shown);
+    assert_eq!(
+        written(called(&cards, "/sensing")),
+        [vec!["smoother.raw: Pose".to_owned()], vec!["smoother.smooth: Pose".to_owned()]]
+    );
+    // Nothing out there feeds it yet: the one wire at the group's card is the one that leaves it.
+    let (mut snarl, mut places) = (Snarl::new(), Places::new());
+    graph::show(&mut snarl, cards, &mut places, 1);
+    assert_eq!(wires(&snarl), ["sensing smooth -> viewer pose"]);
+
+    // Inside the group it is on Group Input, with a wire from there to the filter: beside the
+    // wire from the sensor, which feeds it as before.
+    let cards = drawn(&sensing, Some("sensing"), &shown);
+    let entry = called(&cards, "//in/sensing");
+    assert_eq!(written(entry), [vec![], vec!["smoother.raw: Pose".to_owned()]]);
+    assert_eq!(entry.output(0), format!("{robot}/smoother/raw"));
+    let mut snarl = Snarl::new();
+    graph::show(&mut snarl, cards, &mut places, 2);
+    let inside =
+        ["Group Input raw -> smoother raw", "imu pose -> smoother raw", "smoother smooth -> Group Output pose"];
+    assert_eq!(wires(&snarl), inside);
+    // Without it, Group Input has no pin, and the filter's one wire is the sensor's.
+    let cards = drawn(&sensing, Some("sensing"), &nothing);
+    assert_eq!(written(called(&cards, "//in/sensing")), [vec![], Vec::<String>::new()]);
+    let mut snarl = Snarl::new();
+    graph::show(&mut snarl, cards, &mut places, 3);
+    assert_eq!(wires(&snarl), inside[1..]);
+
+    // To another group it is offered as what can be fed from in there, as an input that nothing
+    // feeds is: the viewer is a group of its own, and on its Group Output is the input that is shown.
+    let mut two = sensing.clone();
+    two.insert(format!("{desk}/viewer"), "looking".to_owned());
+    let offered = |shown: &Exposed| written(called(&drawn(&two, Some("looking"), shown), "//out/looking"))[0].clone();
+    assert_eq!(offered(&nothing), Vec::<String>::new());
+    assert_eq!(offered(&shown), ["smoother.raw: Pose"]);
+
+    // An input of a group inside the group is shown outside both: on the card of each.
+    let nested = groups([(format!("{robot}/imu"), "sensing"), (format!("{robot}/smoother"), "sensing/filters")]);
+    assert_eq!(written(called(&drawn(&nested, None, &shown), "/sensing"))[0], ["smoother.raw: Pose"]);
+    let mut snarl = Snarl::new();
+    graph::show(&mut snarl, drawn(&nested, Some("sensing"), &shown), &mut places, 4);
+    let inner = ["Group Input raw -> filters raw", "filters smooth -> Group Output pose", "imu pose -> filters raw"];
+    assert_eq!(wires(&snarl), inner);
+    Ok(())
+}
+
+#[test]
+fn an_input_and_an_output_of_a_node_that_are_called_the_same_are_told_apart() -> triq::Result {
+    let scene = Scene::new()?;
+    let (robot, desk) = (scene.robot.name().to_owned(), scene.desk.name().to_owned());
+    // The filter's input is called what its output is: `smooth`.
+    let mut inventories = scene.inventories();
+    let mut nodes = inventories.iter_mut().flat_map(|inventory| &mut inventory.nodes);
+    let filter = nodes.find(|node| node.name == "smoother").expect("the filter");
+    filter.inputs[0].port.name = "smooth".to_owned();
+    // All three nodes are a group, and of the two ports of that name the input is shown outside it.
+    let all = groups([
+        (format!("{robot}/imu"), "all"),
+        (format!("{robot}/smoother"), "all"),
+        (format!("{desk}/viewer"), "all"),
+    ]);
+    let shown = Exposed { inputs: [format!("{robot}/smoother/smooth")].into(), ..Exposed::default() };
+    // From outside, the card of the group has the input, and not the output, which the viewer hears.
+    let cards = graph::cards_with(&inventories, &all, None, &Cut::new(), &shown);
+    let [mut left, right] = written(called(&cards, "/all"));
+    left.sort();
+    assert_eq!((left, right), (vec!["smoother.smooth: Pose".to_owned(), "viewer.image: u8[]".to_owned()], vec![]));
+    // Inside, Group Input has the input and Group Output has nothing. The wire from Group Input
+    // is to the filter: none runs from there to the viewer, which hears the output of that
+    // name, and none from the filter's output to its own input.
+    let cards = graph::cards_with(&inventories, &all, Some("all"), &Cut::new(), &shown);
+    assert_eq!(written(called(&cards, "//in/all")), [vec![], vec!["smoother.smooth: Pose".to_owned()]]);
+    assert_eq!(written(called(&cards, "//out/all")), [vec![], Vec::<String>::new()]);
+    let mut snarl = Snarl::new();
+    graph::show(&mut snarl, cards, &mut Places::new(), 0);
+    let told_apart =
+        ["Group Input smooth -> smoother smooth", "imu pose -> smoother smooth", "smoother smooth -> viewer pose"];
+    assert_eq!(wires(&snarl), told_apart);
+    Ok(())
+}
+
+#[test]
 fn the_ports_around_a_group_are_offered_one_group_out_and_no_further() -> triq::Result {
     let scene = Scene::new()?;
     let robot = scene.robot.name().to_owned();
@@ -289,7 +387,7 @@ fn a_port_whose_last_connection_a_draft_cuts_is_offered_as_one_that_is_connected
     let (robot, desk) = (scene.robot.name().to_owned(), scene.desk.name().to_owned());
     let sensing = groups([(format!("{robot}/imu"), "sensing"), (format!("{robot}/smoother"), "sensing")]);
     let pins = |cut: &Cut, inside: Option<&str>, card: &str| {
-        let cards = graph::cards_with(&scene.inventories(), &sensing, inside, cut, &Exposed::new());
+        let cards = graph::cards_with(&scene.inventories(), &sensing, inside, cut, &Exposed::default());
         written(called(&cards, card))
     };
     // The wire from the sensor to the filter is inside the group: neither end is on the group's card.
@@ -301,13 +399,13 @@ fn a_port_whose_last_connection_a_draft_cuts_is_offered_as_one_that_is_connected
     let offered = pins(&inner, None, "/sensing");
     assert_eq!(offered[0], ["smoother.raw: Pose"]);
     assert_eq!(offered[1], ["imu.pose: Pose", "smoother.smooth: Pose"]);
-    let cards = graph::cards_with(&scene.inventories(), &sensing, Some("sensing"), &inner, &Exposed::new());
+    let cards = graph::cards_with(&scene.inventories(), &sensing, Some("sensing"), &inner, &Exposed::default());
     let mut snarl = Snarl::new();
     graph::show(&mut snarl, cards, &mut Places::new(), 0);
     assert!(wires(&snarl).contains(&"imu pose -> smoother raw".to_owned()));
     // From outside, both its ends are pins of the one card. The wire is inside the group, and
     // is not drawn there: no wire leaves the card to come back to it.
-    let cards = graph::cards_with(&scene.inventories(), &sensing, None, &inner, &Exposed::new());
+    let cards = graph::cards_with(&scene.inventories(), &sensing, None, &inner, &Exposed::default());
     let mut snarl = Snarl::new();
     graph::show(&mut snarl, cards, &mut Places::new(), 0);
     assert_eq!(wires(&snarl), ["sensing smooth -> viewer pose"]);
@@ -336,12 +434,11 @@ fn a_group_can_be_inside_another() -> triq::Result {
     assert_eq!((path.as_str(), outer.name(), members.len()), ("sensing", "sensing", 2));
     assert_eq!(written(outer), [vec![], vec!["smoother.smooth: Pose".to_owned()]]);
 
-    // Inside the outer group: the sensor, the inner group as one card, and the card for the outside.
+    // Inside the outer group: the sensor, the inner group as one card, and the two cards for the outside.
     let cards = graph::cards(&inventories, &nested, Some("sensing"));
-    assert_eq!(
-        keys(&cards),
-        sorted(["//out/sensing".to_owned(), "/sensing/filters".to_owned(), format!("{robot}/imu")])
-    );
+    let expected =
+        ["//in/sensing".to_owned(), "//out/sensing".to_owned(), "/sensing/filters".to_owned(), format!("{robot}/imu")];
+    assert_eq!(keys(&cards), sorted(expected));
     let inner = called(&cards, "/sensing/filters");
     assert_eq!(inner.name(), "filters");
     assert_eq!(written(inner), [vec!["smoother.raw: Pose".to_owned()], vec!["smoother.smooth: Pose".to_owned()]]);
