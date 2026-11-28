@@ -26,10 +26,13 @@ const LIVE: Duration = Duration::from_millis(900);
 #[derive(Debug, Clone, PartialEq)]
 enum Came {
     Sent,
-    /// The machine as it was looked at, to be drawn; and whether it is kept up to date.
+    /// The machine as it was looked at, to be drawn, and how fast samples passed through its
+    /// ports then; whether it is kept up to date; and the pattern it is narrowed by, if it is.
     List {
         machine: Vec<Value>,
+        rates: Value,
         live: bool,
+        filter: Option<String>,
     },
     /// The same as JSON: all of it, or what is of one kind.
     Json {
@@ -98,6 +101,11 @@ impl Term {
         self.machine.clone()
     }
 
+    /// How fast samples pass through each port of the machine, as the application counted it.
+    fn look_at_rates(&mut self) -> Value {
+        self.ask("GET", "/api/rates", Value::Null).unwrap_or_default()
+    }
+
     /// The names that could end the word being typed.
     fn offers(&self) -> Vec<String> {
         if self.lines.line.trim().is_empty() {
@@ -133,9 +141,15 @@ impl Term {
                 *live = false;
             }
         }
-        let only = logic::kind_in(&typed);
+        let (only, filter) = (logic::kind_in(&typed), logic::filter_in(&typed));
+        // What is no pattern is said to be none, before anything is looked at.
+        let refused = filter.as_ref().and_then(|pattern| logic::matching(&[], pattern).err());
         let came = match typed.as_str() {
-            "list" | "watch" => Came::List { machine: self.look_at_machine(), live: typed == "watch" },
+            _ if refused.is_some() => Came::Wrong(refused.unwrap_or_default()),
+            _ if matches!(typed.as_str(), "list" | "watch") || filter.is_some() => {
+                let (machine, rates) = (self.look_at_machine(), self.look_at_rates());
+                Came::List { machine, rates, live: typed.starts_with("watch"), filter }
+            }
             _ if typed == "json" || only.is_some() => Came::Json { machine: self.look_at_machine(), only },
             _ => match self.ask("POST", "/api/command", json!({ "line": typed })) {
                 Ok(came) => match (came["started"].as_u64(), came["asked"].as_u64()) {
@@ -166,10 +180,10 @@ impl Term {
         }
         let live = self.lines.entries.iter().any(|entry| matches!(entry.came, Came::List { live: true, .. }));
         if live && self.lines.looked.is_none_or(|at| at.elapsed() > LIVE) {
-            let now = self.look_at_machine();
+            let now = (self.look_at_machine(), self.look_at_rates());
             for entry in &mut self.lines.entries {
-                if let Came::List { machine, live: true } = &mut entry.came {
-                    *machine = now.clone();
+                if let Came::List { machine, rates, live: true, .. } = &mut entry.came {
+                    (*machine, *rates) = now.clone();
                 }
             }
         }
@@ -293,8 +307,17 @@ impl Term {
         all
     }
 
-    /// A node of a list, with its ports under it.
-    fn node_lines(look: &Look, node: &Value, lines: &mut Vec<Line<'static>>) {
+    /// A node of a list, of that runtime, with its ports under it: what each input hears, how
+    /// many inputs each output is heard by, and how fast samples pass through each. Its name
+    /// and its kind are written so many letters wide, so that the nodes of a runtime are in
+    /// columns.
+    fn node_lines(
+        look: &Look,
+        (runtime, wide): (&str, [usize; 2]),
+        node: &Value,
+        rates: &Value,
+        lines: &mut Vec<Line<'static>>,
+    ) {
         let text = |of: &Value, name: &str| of[name].as_str().unwrap_or_default().to_owned();
         let where_ = match &node["placement"] {
             Value::Null => "run by its program".to_owned(),
@@ -313,11 +336,11 @@ impl Term {
             "paused" => look.warn,
             _ => STOP.0,
         };
-        let kind = if text(node, "kind").is_empty() { where_.clone() } else { text(node, "kind") };
+        let [named, kinded] = wide;
         lines.push(Line::from(vec![
             span("  ■ ", look.of(dot)),
-            span(format!("{}  ", text(node, "name")), look.of(look.text).add_modifier(Modifier::BOLD)),
-            span(format!("{kind}  {where_}  {standing}  {runs}"), look.of(look.dim)),
+            span(format!("{:named$}  ", text(node, "name")), look.of(look.text).add_modifier(Modifier::BOLD)),
+            span(format!("{:kinded$}  {where_}  {standing}  {runs}", text(node, "kind")), look.of(look.dim)),
         ]));
         let carried = |port: &Value| {
             format!("{}{}", text(&port["message"], "name"), if port["message"]["slice"] == true { "[]" } else { "" })
@@ -326,12 +349,20 @@ impl Term {
         if let Some(why) = node["state"]["Stopped"].as_str() {
             lines.push(Line::from(span(format!("      stopped by a panic: {why}"), look.of(look.bad))));
         }
+        // A port, with its rate after what it carries: nothing for one that has no rate yet.
+        let ported = |said: String, port: &str, after: String| {
+            let passing = logic::rate(rates, port);
+            let comma = if passing.is_empty() { "" } else { ", " };
+            Line::from(vec![
+                span(format!("{said}{comma}"), look.of(look.faint)),
+                span(passing, look.of(look.ink)),
+                span(after, look.of(look.faint)),
+            ])
+        };
         for input in node["inputs"].as_array().into_iter().flatten() {
             let port = &input["port"];
-            lines.push(Line::from(span(
-                format!("      in {} {}", text(port, "name"), carried(port)),
-                look.of(look.faint),
-            )));
+            let name = format!("{runtime}/{}/{}", text(node, "name"), text(port, "name"));
+            lines.push(ported(format!("      in {} {}", text(port, "name"), carried(port)), &name, String::new()));
             for source in input["sources"].as_array().into_iter().flatten() {
                 let heard = format!(
                     "        ← {}: {} received, {} lost, {} us",
@@ -345,23 +376,19 @@ impl Term {
         }
         for output in node["outputs"].as_array().into_iter().flatten() {
             let (port, heard) = (&output["port"], number(output, "subscribers"));
-            let sent = format!(
-                "      out {} {} → {heard} {}, {} sent",
+            let heard_by = format!(
+                "      out {} {} → {heard} {}",
                 text(port, "name"),
                 carried(port),
-                if heard == 1 { "input" } else { "inputs" },
-                number(output, "sent")
+                if heard == 1 { "input" } else { "inputs" }
             );
-            lines.push(Line::from(span(sent, look.of(look.faint))));
+            lines.push(ported(heard_by, &text(output, "service"), format!(", {} sent", number(output, "sent"))));
         }
     }
 
     /// The machine as `triq list` tells it, drawn: each runtime, with its name on a bar of its
     /// own as the page has it, its pools, the kinds it offers, and its nodes.
-    fn list_lines(look: &Look, machine: &[Value], width: usize, lines: &mut Vec<Line<'static>>) {
-        if machine.is_empty() {
-            lines.push(Line::from(span("No runtime is running on this machine.", look.of(look.dim))));
-        }
+    fn list_lines(look: &Look, machine: &[Value], rates: &Value, width: usize, lines: &mut Vec<Line<'static>>) {
         for home in machine {
             let members = |name: &str| home[name].as_array().cloned().unwrap_or_default();
             let named = |of: &Value, name: &str| of[name].as_str().unwrap_or_default().to_owned();
@@ -384,7 +411,10 @@ impl Term {
                     span(kinds.join(", "), look.of(look.dim)),
                 ]));
             }
-            nodes.iter().for_each(|node| Self::node_lines(look, node, lines));
+            // The widest name among them, and the widest kind: every node's are written as wide.
+            let wide = ["name", "kind"].map(|said| nodes.iter().map(|node| named(node, said).chars().count()).max());
+            let of = (named(home, "runtime"), wide.map(Option::unwrap_or_default));
+            nodes.iter().for_each(|node| Self::node_lines(look, (&of.0, of.1), node, rates, lines));
         }
     }
 
@@ -410,9 +440,20 @@ impl Term {
         let mut note = "";
         match &entry.came {
             Came::Sent => lines.push(said("sent".to_owned(), look.faint)),
-            Came::List { machine, live } => {
+            Came::List { machine, rates, live, filter } => {
                 note = if *live { "kept up to date" } else { "" };
-                Self::list_lines(look, machine, width, lines);
+                // Narrowed by a pattern, it is the nodes the pattern is found in: the pattern
+                // was tried when the line was run.
+                let found = filter.as_ref().and_then(|pattern| logic::matching(machine, pattern).ok());
+                let found = found.as_ref().unwrap_or(machine);
+                match (machine.is_empty(), found.is_empty()) {
+                    (true, _) => lines.push(said("No runtime is running on this machine.".to_owned(), look.dim)),
+                    (_, true) => lines.push(said(
+                        "No node on this machine has that in its name, its kind or its group.".to_owned(),
+                        look.dim,
+                    )),
+                    _ => Self::list_lines(look, found, rates, width, lines),
+                }
             }
             Came::Json { machine, only } => {
                 let asked = only.as_ref().map_or(machine.clone(), |kind| logic::of_kind(machine, kind));

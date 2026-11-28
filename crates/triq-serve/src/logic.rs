@@ -2,6 +2,7 @@
 //! the terminal. One function here for each there, by the same name and with the same answers,
 //! which `tests/logic.rs` and `tests/logic.test.mjs` hold them to; so that a person finds the
 //! page and the terminal doing the same. Nothing here touches a screen.
+use regex_lite::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -306,6 +307,7 @@ pub fn offers(line: &str, known: &[String], programs: &[String], machine: &[Valu
         }
         ("connect" | "disconnect", 2) => inputs(),
         ("set" | "change" | "group" | "pause" | "resume" | "remove", 1) => nodes(),
+        ("list" | "watch", 1) => vec!["--filter".to_owned()],
         ("json", 1) => vec!["--kind".to_owned()],
         ("json", 2) if word(1) == "--kind" => kinds(machine),
         _ => Vec::new(),
@@ -340,6 +342,52 @@ pub fn of_kind(machine: &[Value], kind: &str) -> Vec<Value> {
         Some(each)
     });
     narrowed.collect()
+}
+
+/// The pattern that a line narrows the list by, as `watch --filter alpha` does: as it is typed,
+/// or in the quotes a terminal needs around one that has more than letters in it. None for
+/// `list` and `watch` alone, which are all of it, and for any other line.
+pub fn filter_in(typed: &str) -> Option<String> {
+    // What comes after the space that ends a word: nothing does where there is no space.
+    fn spaced(rest: &str) -> Option<&str> {
+        Some(rest.strip_prefix(char::is_whitespace)?.trim_start())
+    }
+    let told = typed.strip_prefix("list").or_else(|| typed.strip_prefix("watch"))?;
+    let pattern = spaced(spaced(told)?.strip_prefix("--filter")?)?;
+    let within =
+        |quote: char| pattern.strip_prefix(quote)?.strip_suffix(quote).filter(|inside| !inside.contains(quote));
+    let bare = || Some(pattern).filter(|pattern| !pattern.is_empty() && !pattern.contains(char::is_whitespace));
+    within('\'').or_else(|| within('"')).or_else(bare).map(str::to_owned)
+}
+
+/// What the tool prints for `list --filter`: the nodes that a pattern is found in, which is a
+/// regular expression: in the name, written runtime/node, in the kind, or in the group. Each
+/// runtime that has such a node, with those alone and without the kinds it offers. What is no
+/// pattern is said to be none.
+pub fn matching(machine: &[Value], pattern: &str) -> Result<Vec<Value>, String> {
+    let found =
+        Regex::new(pattern).map_err(|error| format!("{pattern:?} is not a pattern that can be looked for: {error}"))?;
+    let has = |home: &Value, node: &Value| {
+        let name = format!("{}/{}", text(home, "runtime"), text(node, "name"));
+        [name.as_str(), text(node, "kind"), text(node, "group")].into_iter().any(|said| found.is_match(said))
+    };
+    let narrowed = machine.iter().filter_map(|home| {
+        let nodes: Vec<&Value> = list(home, "nodes").filter(|node| has(home, node)).collect();
+        let mut home = (!nodes.is_empty()).then(|| home.clone())?;
+        (home["factories"], home["nodes"]) = (json!([]), json!(nodes));
+        Some(home)
+    });
+    Ok(narrowed.collect())
+}
+
+/// How fast samples pass through a port, by its name as runtime/node/port, as the workbench
+/// writes it: `120/s`. Nothing for a port that has no rate yet.
+pub fn rate(rates: &Value, port: &str) -> String {
+    match rates[port].as_f64() {
+        Some(passing) if passing >= 10.0 || passing == 0.0 => format!("{passing:.0}/s"),
+        Some(passing) => format!("{passing:.1}/s"),
+        None => String::new(),
+    }
 }
 
 /// A number inside what an output sends, as `triq fields` prints it.
@@ -385,8 +433,11 @@ const SHEET: [(&str, &[(&str, &str)]); 6] = [
     (
         "Look",
         &[
-            ("list", "Every runtime, the kinds of node it offers, and its nodes, each with its ports."),
-            ("watch", "The list, kept up to date until something else is typed."),
+            (
+                "list",
+                "Every runtime, the kinds of node it offers, and its nodes, each with its ports and how fast samples pass through them. With --filter, only the nodes a pattern is found in: in the name, written runtime/node, in the kind or in the group.",
+            ),
+            ("watch", "The list, kept up to date until something else is typed. It takes --filter as the list does."),
             (
                 "json",
                 "The same as JSON, as a program would read it: all of it, or with --kind what is of one kind, its nodes and the factory that makes them.",

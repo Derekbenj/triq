@@ -6,18 +6,20 @@
 //! It is also the way to the other programs of triq. `triq <program>` runs
 //! the program called `triq-<program>` that is beside the tool, or on the
 //! PATH: `triq workbench` is `triq-workbench`.
+use regex_lite::Regex;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::process::{Command, ExitCode};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use triq::{Error, Inventory, NodeInfo, NodeState, Placement, PortSpec, Remote, Watch};
 
 const USAGE: &str = "\
 usage:
-  triq list                                   runtimes, factories, nodes and connections
+  triq list [--filter <pattern>]              runtimes, factories, nodes and connections, or the nodes a pattern is found in
   triq json [--kind <kind>]                   the same, as JSON: all of it, or what is of one kind
-  triq watch                                  the list, redrawn whenever something changes
+  triq watch [--filter <pattern>]             the list, redrawn whenever something changes, with how fast each port passes samples
   triq spawn <runtime> <kind> <name> [--pool <pool>] [--params <json>]
   triq connect <runtime/node/output> <runtime/node/input>
   triq disconnect <runtime/node/output> <runtime/node/input>
@@ -31,7 +33,16 @@ usage:
   triq shutdown <runtime>
   triq <program> [what it is told]            run triq-<program>, as triq workbench runs triq-workbench
   triq register <folder>                      find the programs of a folder from now on
-  triq unregister <folder>";
+  triq unregister <folder>
+
+a pattern is a regular expression, looked for in each node's name as runtime/node, in its kind and in its
+group: 'alpha|bravo' is every node that has alpha or bravo in one of those";
+
+/// How fast samples pass through each port, by `runtime/node/port`.
+type Rates = BTreeMap<String, f64>;
+/// How long the rates are counted over, at the least. Over less they are rough, and a change
+/// that is announced just after a look at the machine leaves next to nothing to count.
+const RATED: Duration = Duration::from_millis(500);
 
 /// What the tool does itself. A program is never run in the place of one of these.
 const COMMANDS: [&str; 16] = [
@@ -72,10 +83,13 @@ fn run(args: &[&str]) -> triq::Result<ExitCode> {
     match args {
         // Asked for nothing, or for what it can be told: that is said, and nothing has gone wrong.
         [] | ["help" | "--help" | "-h"] => println!("{}", usage()),
-        ["list"] => triq::discover()?.iter().for_each(|inventory| print!("{}", describe(inventory))),
+        ["list", only @ ..] => {
+            let machine = machine(pattern(only)?.as_ref())?;
+            machine.iter().for_each(|inventory| print!("{}", describe(inventory, &Rates::new())));
+        }
         ["json"] => println!("{}", serde_json::to_string_pretty(&triq::discover()?)?),
         ["json", "--kind", kind] => println!("{}", serde_json::to_string_pretty(&of_kind(triq::discover()?, kind))?),
-        ["watch"] => watch()?,
+        ["watch", only @ ..] => watch(pattern(only)?.as_ref())?,
         ["spawn", runtime, kind, name, options @ ..] => {
             let (placement, params) = spawn_options(options)?;
             Remote::open(runtime)?.spawn(kind, name, placement, params)?;
@@ -153,11 +167,56 @@ fn of_kind(machine: Vec<Inventory>, kind: &str) -> Vec<Inventory> {
     narrowed.filter(|inventory| !(inventory.factories.is_empty() && inventory.nodes.is_empty())).collect()
 }
 
-/// Redraw the list when a runtime says it changed, and once a second for the counters.
-fn watch() -> triq::Result {
+/// The pattern that a list is narrowed by, if it is: what is told after `--filter`.
+fn pattern(told: &[&str]) -> triq::Result<Option<Regex>> {
+    match told {
+        [] => Ok(None),
+        ["--filter", pattern] => Regex::new(pattern)
+            .map(Some)
+            .map_err(|error| Error::Other(format!("{pattern:?} is not a pattern that can be looked for: {error}"))),
+        _ => Err(Error::Other(usage())),
+    }
+}
+
+/// The nodes that a pattern is found in: in the name, written `runtime/node`, in the kind, or
+/// in the group. Each runtime that has such a node, with those alone and without the kinds it
+/// offers. A runtime that has none is left out.
+fn matching(machine: Vec<Inventory>, pattern: &Regex) -> Vec<Inventory> {
+    let narrowed = machine.into_iter().map(|mut inventory| {
+        inventory.factories.clear();
+        inventory.nodes.retain(|node| {
+            let name = format!("{}/{}", inventory.runtime, node.name);
+            [&name, &node.kind, &node.group].into_iter().any(|said| pattern.is_match(said))
+        });
+        inventory
+    });
+    narrowed.filter(|inventory| !inventory.nodes.is_empty()).collect()
+}
+
+/// What the runtimes report: all of it, or the nodes that a pattern is found in.
+fn machine(only: Option<&Regex>) -> triq::Result<Vec<Inventory>> {
+    let all = triq::discover()?;
+    Ok(match only {
+        Some(pattern) => matching(all, pattern),
+        None => all,
+    })
+}
+
+/// Redraw the list when a runtime says it changed, and once a second for the counters. From
+/// the second look at the machine on, each port has how fast samples pass through it.
+fn watch(only: Option<&Regex>) -> triq::Result {
     let watch = Watch::new()?;
+    // The look at the machine that the rates are counted from, with when it was; and the rates.
+    let (mut earlier, mut rates) = (None::<(Instant, Vec<Inventory>)>, Rates::new());
     loop {
-        let listing: String = triq::discover()?.iter().map(describe).collect();
+        let machine = machine(only)?;
+        if earlier.as_ref().is_none_or(|(at, _)| at.elapsed() >= RATED) {
+            if let Some((_, before)) = &earlier {
+                rates = triq::rates(before, &machine);
+            }
+            earlier = Some((Instant::now(), machine.clone()));
+        }
+        let listing: String = machine.iter().map(|inventory| describe(inventory, &rates)).collect();
         // Clear the terminal and start at the top.
         print!("\x1b[2J\x1b[H{listing}");
         std::io::stdout().flush()?;
@@ -198,7 +257,7 @@ fn spawn_options(options: &[&str]) -> triq::Result<(Placement, Value)> {
     Ok((placement, params))
 }
 
-fn describe(inventory: &Inventory) -> String {
+fn describe(inventory: &Inventory, rates: &Rates) -> String {
     let mut text = format!("{} (pid {})\n", inventory.runtime, inventory.pid);
     for pool in &inventory.pools {
         let kind = match (pool.shared, pool.polling) {
@@ -220,12 +279,12 @@ fn describe(inventory: &Inventory) -> String {
         _ = writeln!(text, "  factory {}: {}; params {}{local}", factory.kind, ports.join(", "), factory.params);
     }
     for node in &inventory.nodes {
-        text.push_str(&describe_node(node));
+        text.push_str(&describe_node(&inventory.runtime, node, rates));
     }
     text
 }
 
-fn describe_node(node: &NodeInfo) -> String {
+fn describe_node(runtime: &str, node: &NodeInfo, rates: &Rates) -> String {
     let placement = match &node.placement {
         None => "run by the application".to_owned(),
         Some(Placement::Dedicated) => "own thread".to_owned(),
@@ -246,7 +305,8 @@ fn describe_node(node: &NodeInfo) -> String {
     }
     text.push('\n');
     for input in &node.inputs {
-        _ = writeln!(text, "    {}", port(&input.port));
+        let name = format!("{runtime}/{}/{}", node.name, input.port.name);
+        _ = writeln!(text, "    {}{}", port(&input.port), rate(rates, &name));
         for source in &input.sources {
             _ = writeln!(
                 text,
@@ -259,9 +319,10 @@ fn describe_node(node: &NodeInfo) -> String {
         let inputs = if output.subscribers == 1 { "input" } else { "inputs" };
         _ = writeln!(
             text,
-            "    {} -> {} {inputs}, {} sent, {} undelivered",
+            "    {} -> {} {inputs}{}, {} sent, {} undelivered",
             port(&output.port),
             output.subscribers,
+            rate(rates, &output.service),
             output.sent,
             output.undelivered
         );
@@ -275,4 +336,15 @@ fn port(spec: &PortSpec) -> String {
         triq::Direction::Output => "out",
     };
     format!("{direction} {}: {}", spec.name, spec.message)
+}
+
+/// How fast samples pass through a port, to be written after what is said of it: `, 120/s`.
+/// Nothing for a port whose rate is not known: after one look at the machine, and when the
+/// port is new.
+fn rate(rates: &Rates, port: &str) -> String {
+    match rates.get(port) {
+        Some(rate) if *rate >= 10.0 || *rate == 0.0 => format!(", {rate:.0}/s"),
+        Some(rate) => format!(", {rate:.1}/s"),
+        None => String::new(),
+    }
 }

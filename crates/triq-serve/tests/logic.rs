@@ -234,7 +234,9 @@ fn what_is_being_typed_is_offered_its_ending_a_command_a_program_or_a_name_from_
     assert_eq!(offer("connect robot/imu/pose "), ["desk/viewer/pose", "robot/smoother/raw"]);
     assert_eq!(offer("connect robot/imu/ticks "), ["desk/viewer/count"]);
     // Nothing is offered that is typed already, or after a program's name.
-    assert!(offer("shutdown robot").is_empty() && offer("workbench ").is_empty() && offer("list ").is_empty());
+    assert!(
+        offer("shutdown robot").is_empty() && offer("workbench ").is_empty() && offer("pause robot/imu ").is_empty()
+    );
     // An offer taken stands in the place of what was being typed, with room for the next word.
     assert_eq!(completed("triq connect robot/imu", "robot/imu/pose"), "triq connect robot/imu/pose ");
     assert_eq!(completed("sp", "spawn"), "spawn ");
@@ -273,6 +275,58 @@ fn of_the_machine_as_json_what_is_of_one_kind_is_its_nodes_and_the_factory_that_
     let json = [Known { command: "json".into(), takes: "[--kind <kind>]".into(), about: String::new() }];
     let tried = |machine: &[Value]| sheet(&json, machine, &[])[0].entries[0].example.clone();
     assert_eq!([tried(&machine), tried(&[])], ["json --kind filter", "json"]);
+}
+
+#[test]
+fn a_list_is_narrowed_to_the_nodes_a_pattern_is_found_in_and_a_port_has_how_fast_samples_pass_through_it() {
+    let machine = machine();
+    let (desk, robot) = (&machine[0], &machine[1]);
+    // As the tool prints it for `list --filter`: a runtime with the nodes the pattern is found
+    // in, and without the kinds it offers.
+    let only = |home: &Value, nodes: &[&Value]| {
+        let mut home = home.clone();
+        (home["factories"], home["nodes"]) = (json!([]), json!(nodes));
+        home
+    };
+    let found = |machine: &[Value], pattern: &str| matching(machine, pattern).expect("a pattern");
+    // The pattern is looked for in a node's name, written runtime/node, and in its kind.
+    assert_eq!(found(&machine, "robot/s"), [only(robot, &[&robot["nodes"][1]])]);
+    assert_eq!(found(&machine, "^filter$"), [only(robot, &[&robot["nodes"][1]])]);
+    // It is a regular expression: one of several, and where a name begins or ends.
+    let (viewer, imu) = (only(desk, &[&desk["nodes"][0]]), only(robot, &[&robot["nodes"][0]]));
+    assert_eq!(found(&machine, "imu|viewer"), [viewer.clone(), imu]);
+    assert_eq!(found(&machine, "^(desk|robot)/.*e.$"), [viewer, only(robot, &[&robot["nodes"][1]])]);
+    assert!(found(&machine, "no such node").is_empty());
+    // And in the group a node is in, if it is in one.
+    let mut grouped = robot.clone();
+    grouped["nodes"][0]["group"] = json!("sensing/inertial");
+    assert_eq!(found(&[grouped.clone()], "^sensing"), [only(&grouped, &[&grouped["nodes"][0]])]);
+    // What is no pattern is refused, in words that name it.
+    let refused = matching(&machine, "imu(").expect_err("no pattern");
+    assert!(refused.starts_with("\"imu(\" is not a pattern that can be looked for: "), "{refused}");
+    // The line that narrows a list names the pattern, in the quotes a terminal needs around
+    // some or without.
+    assert_eq!(
+        ["list --filter imu", "watch  --filter  alpha|bravo", "watch --filter 'alpha|bravo'", "list --filter \"a b\""]
+            .map(filter_in),
+        ["imu", "alpha|bravo", "alpha|bravo", "a b"].map(|pattern| Some(pattern.to_owned()))
+    );
+    // `list` and `watch` alone are all of it, and any other line is the tool's to read.
+    assert_eq!(
+        ["list", "watch", "list --filter", "list --filter a b", "list imu", "json --filter imu"].map(filter_in),
+        [None, None, None, None, None, None]
+    );
+    // The word is offered after either command, and nothing after it: a pattern is anything.
+    let offer = |line: &str| offers(line, &words(&["list", "watch"]), &[], &machine);
+    assert_eq!([offer("list "), offer("watch --f")], [["--filter"], ["--filter"]]);
+    assert!(offer("watch --filter ").is_empty() && offer("list --filter imu ").is_empty());
+    // How fast samples pass through a port is written as the workbench writes it: nothing for
+    // a port that has no rate yet.
+    let rates = json!({ "robot/imu/pose": 400.2, "robot/imu/ticks": 59.94, "robot/smoother/raw": 9.94, "robot/smoother/smooth": 1, "desk/viewer/pose": 0 });
+    let ports =
+        ["robot/imu/pose", "robot/imu/ticks", "robot/smoother/raw", "robot/smoother/smooth", "desk/viewer/pose"];
+    assert_eq!(ports.map(|port| rate(&rates, port)), ["400/s", "60/s", "9.9/s", "1.0/s", "0/s"]);
+    assert_eq!(rate(&rates, "desk/viewer/count"), "");
 }
 
 #[test]

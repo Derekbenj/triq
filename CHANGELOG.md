@@ -2,6 +2,27 @@
 
 ## Not yet released
 
+- **`triq list` and `triq watch` take `--filter <pattern>`, and `triq watch` says how fast
+  samples pass through each port.** A pattern is a regular expression, looked for in each
+  node's name, written `runtime/node`, in its kind and in its group: `triq watch --filter
+  'alpha|bravo'` is the nodes of either, under their runtimes, and nothing else. Watching, each
+  input and output has its rate after what it carries, as `400/s`, from the second look at the
+  machine on. The command line of `triq serve` takes the same, on the page and in the terminal,
+  offers the word, and has the rates in a list as well as in one that is kept up to date:
+  `triq-serve` counts them, and answers `GET /api/rates` with them. Its list is in columns: on
+  the page the kinds no longer begin where each node's count of runs ends, and a runtime's
+  process and its pools no longer run together; in the terminal the names and kinds of a
+  runtime's nodes are as wide as the widest.
+- **A folder for the records is made inside one that is not there yet, at any moment.** Such a
+  folder, chosen in the Settings of `triq serve`, was now and then refused with `Permission
+  denied`. iceoryx2 narrows what a new folder is let have for the moment in which it binds a
+  socket; the outer folder, made in that moment, could not be gone into to make the inner. Each
+  folder is now given its mode before the next is made in it.
+- **`triq::rates` is what two reports of the machine say of rates.** Samples a second through
+  every port, by its name, from two answers of `discover`. It is the workbench's own, moved
+  into triq with `Reading` and `seconds_between`, which it is made of, so that the tool and
+  `triq-serve` say the same numbers as the workbench writes beside its pins. `triq` depends on
+  one crate more for the pattern: `regex-lite`, which has none under it.
 - **An input is shown outside its group though something inside feeds it.** As an output
   is, below. Inside a group, `Group Input` now has one pin more, and a wire dragged from an
   input to it puts that input on the card of the group, to be fed from outside as well as

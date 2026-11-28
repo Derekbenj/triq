@@ -3,7 +3,8 @@
 #[path = "support/helpers.rs"]
 mod helpers;
 use helpers::*;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 use triq::{Inventory, NodeInfo};
 
 /// Run the command-line tool and return what it printed.
@@ -150,4 +151,102 @@ fn a_third_program_wires_two_others_and_a_crash_takes_its_wiring_with_it() {
     assert!(node(&right, "log").is_none());
     triq(&["shutdown", &right]).unwrap();
     assert!(wait_for(|| inventory(&right).is_none()), "a shutdown request ends the program");
+}
+
+#[test]
+fn the_tool_lists_the_nodes_a_pattern_is_found_in_and_nothing_else() {
+    let (here, there) = (unique("found"), unique("elsewhere"));
+    let (_first, _second) = (station(&here), station(&there));
+    assert!(wait_for(|| inventory(&here).is_some() && inventory(&there).is_some()));
+    for (runtime, kind, name) in [(&here, "counter", "ticks"), (&here, "doubler", "twice"), (&here, "logger", "log")] {
+        triq(&["spawn", runtime, kind, name]).unwrap();
+    }
+    triq(&["spawn", &there, "logger", "log"]).unwrap();
+    triq(&["group", &format!("{here}/log"), "sinks"]).unwrap();
+    let list = |pattern: &str| triq(&["list", "--filter", pattern]).unwrap();
+    // The nodes of the two runtimes that are listed for a pattern, each as `runtime/node`:
+    // other tests have runtimes on the machine too, and theirs are left out here.
+    let found = |pattern: &str| -> Vec<String> {
+        let (listing, mut runtime, mut nodes) = (list(pattern), String::new(), Vec::new());
+        for line in listing.lines() {
+            match line.strip_prefix("  node ") {
+                Some(node) => nodes.push(format!("{runtime}/{}", node.split(':').next().unwrap())),
+                None if !line.starts_with(' ') => runtime = line.split(' ').next().unwrap().to_owned(),
+                None => {}
+            }
+        }
+        nodes.retain(|node| node.starts_with(&here) || node.starts_with(&there));
+        nodes
+    };
+    let of = |runtime: &str, nodes: &[&str]| nodes.iter().map(|node| format!("{runtime}/{node}")).collect::<Vec<_>>();
+
+    // A node is listed when the pattern is found in its name, written `runtime/node`.
+    assert_eq!(found(&format!("{here}/t")), of(&here, &["ticks", "twice"]));
+    // The pattern is a regular expression: one of several, the start, the end.
+    assert_eq!(found(&format!("{here}/(ticks|log)$")), of(&here, &["log", "ticks"]));
+    assert_eq!(found(&format!("^{there}/")), of(&there, &["log"]));
+    // Or when it is found in its kind, or in its group.
+    assert_eq!(found("^doubler$"), of(&here, &["twice"]));
+    assert_eq!(found("^sinks$"), of(&here, &["log"]));
+
+    // A node is listed as it is without a pattern, under its runtime and the runtime's pools.
+    // The kinds that the runtime offers are left out, and so is a runtime with no such node.
+    let narrowed = list(&format!("{here}/ticks"));
+    let whole = triq(&["list"]).unwrap();
+    let lines: Vec<&str> = narrowed.lines().collect();
+    assert_eq!(lines.len(), 4, "{narrowed}");
+    assert!(lines[0].starts_with(&format!("{here} (pid ")) && lines[1].starts_with("  pool work: "), "{narrowed}");
+    assert!(lines[2].starts_with("  node ticks: counter, own thread, running, "), "{narrowed}");
+    assert!(lines[3].starts_with("    out output: u64 -> 0 inputs"), "{narrowed}");
+    assert!(whole.contains("  factory counter: ") && !narrowed.contains("factory"), "{narrowed}");
+    assert!(!narrowed.contains(&there) && !narrowed.contains("node twice"), "{narrowed}");
+    assert_eq!(list(&unique("no-such-node")), "");
+
+    // What is no pattern is refused, and so is the word with nothing after it.
+    let refused = triq(&["list", "--filter", "tick("]).unwrap_err();
+    assert!(refused.contains("tick(") && refused.contains("pattern"), "{refused}");
+    assert!(triq(&["list", "--filter"]).is_err() && triq(&["list", "ticks"]).is_err());
+    let help = triq(&["help"]).unwrap();
+    assert!(help.contains("triq list [--filter <pattern>]") && help.contains("triq watch [--filter <pattern>]"));
+}
+
+#[test]
+fn the_tool_watching_says_how_fast_samples_pass_through_each_port() {
+    let here = unique("rated");
+    let _station = station(&here);
+    assert!(wait_for(|| inventory(&here).is_some()));
+    triq(&["spawn", &here, "counter", "ticks", "--params", r#"{"period_ms":2}"#]).unwrap();
+    triq(&["spawn", &here, "logger", "log"]).unwrap();
+    triq(&["spawn", &here, "doubler", "twice"]).unwrap();
+    triq(&["connect", &format!("{here}/ticks/output"), &format!("{here}/log/input")]).unwrap();
+    assert!(wait_for(|| received(&here, "log") > 0));
+
+    // It is watched for long enough to be looked at more than once, and what it drew is read.
+    let told = ["watch", "--filter", &format!("^{here}/(ticks|log)$")];
+    let mut watching = Command::new(env!("CARGO_BIN_EXE_triq")).args(told).stdout(Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(2600));
+    watching.kill().unwrap();
+    let drawn = String::from_utf8(watching.wait_with_output().unwrap().stdout).unwrap();
+    // Each time, the terminal is cleared and the list is drawn from its top.
+    let drawings: Vec<&str> = drawn.split("\x1b[2J\x1b[H").filter(|drawing| !drawing.is_empty()).collect();
+    assert!(drawings.len() >= 2, "{drawn}");
+    for drawing in &drawings {
+        assert!(drawing.contains("node ticks") && drawing.contains("node log"), "{drawing}");
+        assert!(!drawing.contains("node twice") && !drawing.contains("factory"), "only what the pattern is in");
+    }
+    // One look at the machine says nothing of how fast: from the second on, each port has its
+    // rate, after what it carries.
+    let rate = |drawing: &str, port: &str| -> Option<f64> {
+        let line = drawing.lines().find(|line| line.trim_start().starts_with(port))?;
+        let rate = line.split([' ', ',']).find_map(|word| word.strip_suffix("/s"))?;
+        Some(rate.parse().unwrap_or_else(|_| panic!("{rate:?} is a number")))
+    };
+    assert_eq!((rate(drawings[0], "out output: u64"), rate(drawings[0], "in  input: u64")), (None, None));
+    let last = drawings.last().unwrap();
+    let (sent, heard) = (rate(last, "out output: u64").expect(last), rate(last, "in  input: u64").expect(last));
+    // The counter sends every two milliseconds, or as near to that as a busy machine lets it.
+    assert!((50.0..=600.0).contains(&sent) && (50.0..=600.0).contains(&heard), "{sent}/s sent, {heard}/s heard");
+    assert!(last.contains(&format!("    out output: u64 -> 1 input, {sent}/s, ")), "{last}");
+    // What is listed once is as it was: no rates.
+    assert_eq!(rate(&triq(&["list"]).unwrap(), "out output: u64"), None);
 }

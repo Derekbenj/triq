@@ -123,6 +123,7 @@ impl Site {
                 let machine = serde_json::to_value(self.feed.machine()).map_err(|error| error.to_string())?;
                 Ok(Answer::json(&machine))
             }
+            ("GET", "/api/rates") => Ok(Answer::json(&json!(self.feed.rates()))),
             // Asked of the tool each time: it also says which folders are registered, which changes.
             ("GET", "/api/usage") => {
                 let said = Command::new(&self.tool).arg("help").output();

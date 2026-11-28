@@ -24,6 +24,8 @@ triq-macros = { path = "crates/triq-macros", version = "0.2.0" }
 triq-tap = { path = "crates/triq-tap", version = "0.2.0" }
 triq-snarl = { path = "crates/triq-snarl", version = "0.2.0" }
 triq-views = { path = "crates/triq-views", version = "0.2.0", default-features = false }
+# Reads the pattern that `triq list --filter` narrows a list by: small, with no crate under it.
+regex-lite = "0.1"
 # Draws `triq serve --term`, the page's other face, in a terminal.
 ratatui = "0.30"
 # Drives the workbench's window code in its tests, without opening a window.

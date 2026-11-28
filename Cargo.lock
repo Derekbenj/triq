@@ -4058,6 +4058,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
+
+[[package]]
 name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4926,6 +4932,7 @@ version = "0.2.0"
 dependencies = [
  "cpu-time",
  "iceoryx2",
+ "regex-lite",
  "serde",
  "serde_json",
  "triq-macros",
@@ -4954,6 +4961,7 @@ name = "triq-serve"
 version = "0.2.0"
 dependencies = [
  "ratatui",
+ "regex-lite",
  "serde",
  "serde_json",
  "triq",

@@ -9,6 +9,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Color;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use triq::prelude::*;
 use triq_serve::feed::Feed;
 use triq_serve::programs::Programs;
 use triq_serve::records::Records;
@@ -548,6 +549,93 @@ fn the_command_line_takes_what_would_be_typed_after_triq_and_shows_what_comes_of
     press(&mut term, KeyCode::Enter);
     assert!(seen(&term).contains("Type what you would type after triq in a terminal"));
     close(term);
+}
+
+#[derive(Ports)]
+struct Bench {
+    feed: Output<u64>,
+    probe: Input<u64>,
+}
+
+/// A node that does nothing: one of a kind, which a runtime places and counts.
+struct Idle;
+
+impl Node for Idle {
+    type Ports = Bench;
+    type Params = ();
+    fn new(_: ()) -> triq::Result<Self> {
+        Ok(Self)
+    }
+    fn run(&mut self, _: &mut Bench) -> triq::Result {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_list_is_narrowed_by_a_pattern_and_says_how_fast_samples_pass_through_each_port() -> triq::Result {
+    let name = format!("term{}-rated", std::process::id());
+    let runtime = Runtime::builder(&name).pool("work", 1).start()?;
+    let (bench, _other): (Bench, Bench) = (runtime.attach("bench")?, runtime.attach("other")?);
+    runtime.connect("bench/feed", "bench/probe")?;
+    runtime.register::<Idle>("idle")?;
+    runtime.spawn_kind("idle", "a", Placement::Dedicated, serde_json::Value::Null)?;
+    runtime.spawn_kind("idle", "one-with-a-long-name", Placement::pool("work"), serde_json::Value::Null)?;
+    let mut term = term("rated", vec![]);
+    letter(&mut term, '2');
+    assert!(until(&mut term, |seen| !seen.contains("00 started elsewhere")), "the machine was looked at");
+    // A list is all of the machine, whatever else runs on it: here it has the two nodes.
+    write(&mut term, "list");
+    press(&mut term, KeyCode::Enter);
+    assert!(until(&mut term, |seen| seen.contains("■ bench") && seen.contains("■ other")), "{}", seen(&term));
+    // Under a runtime, what is said of its nodes is in columns: each begins as far across
+    // for every node, whatever the node before it on the line is called.
+    let all = seen(&term);
+    let (short, long, kindless) = (line_with(&all, "■ a "), line_with(&all, "■ one-with"), line_with(&all, "■ bench"));
+    let across = |line: &str, words: &str| line.find(words).map(|at| line[..at].chars().count());
+    assert!(across(&short, "idle").is_some() && across(&short, "idle") == across(&long, "idle"), "{all}");
+    assert!(across(&short, "own thread").is_some() && across(&short, "own thread") == across(&long, "pool work"));
+    // A node of no kind has no word there, and is said once to be run by its program.
+    assert_eq!(across(&kindless, "run by its program"), across(&long, "pool work"), "{all}");
+    assert_eq!(kindless.matches("run by its program").count(), 1, "{kindless}");
+    ctrl(&mut term, 'l');
+
+    // The word that narrows it is offered after the command, and after it comes a pattern.
+    write(&mut term, "watch --f");
+    press(&mut term, KeyCode::Tab);
+    assert!(line_with(&seen(&term), "triq ▸").contains("watch --filter █"), "{}", seen(&term));
+    write(&mut term, &format!("'{name}/(bench|nobody)$'"));
+    press(&mut term, KeyCode::Enter);
+    // The node the pattern is found in is listed under its runtime, and nothing else is: not
+    // the runtime's other node, nor any other runtime.
+    assert!(until(&mut term, |seen| seen.contains("■ bench")), "{}", seen(&term));
+    let listed = seen(&term);
+    assert!(line_with(&listed, &format!(" {name} ")).contains("1 node"), "{listed}");
+    assert!(!listed.contains("■ other") && listed.matches(" pid ").count() == 1, "{listed}");
+    assert!(line_with(&listed, "triq watch --filter").contains("kept up to date"), "{listed}");
+
+    // Samples are sent until the list says how fast they pass: after what each port carries.
+    let rate = |seen: &str, port: &str| -> Option<f64> {
+        let line = seen.lines().find(|line| line.contains(port))?;
+        line.split([' ', ',']).find_map(|word| word.strip_suffix("/s"))?.parse().ok()
+    };
+    let passing = |seen: &str| {
+        bench.feed.send(7).expect("send");
+        while bench.probe.recv().expect("recv").is_some() {}
+        [rate(seen, "in probe u64"), rate(seen, "out feed u64")].iter().all(|rate| rate.is_some_and(|rate| rate > 5.0))
+    };
+    assert!(until(&mut term, passing), "{}", seen(&term));
+    let rated = seen(&term);
+    picture(&term, "rated", (130, 44));
+    let sent = rate(&rated, "out feed u64").expect("a rate");
+    assert!(line_with(&rated, "out feed u64").contains(&format!("out feed u64 → 1 input, {sent}/s, ")), "{rated}");
+
+    // What is no pattern is said to be none.
+    write(&mut term, "list --filter bench(");
+    press(&mut term, KeyCode::Enter);
+    let refused = seen(&term);
+    assert!(refused.contains("\"bench(\" is not a pattern that can be looked for"), "{refused}");
+    close(term);
+    Ok(())
 }
 
 #[test]

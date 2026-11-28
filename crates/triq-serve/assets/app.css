@@ -264,14 +264,18 @@ input::placeholder { color: var(--faint); }
 .home-name { display: flex; align-items: baseline; gap: 0.6rem; padding: 0.35rem 0.65rem; background: var(--raised); font: 0.78rem/1.5 var(--mono); color: var(--faint); }
 .home-name b { color: var(--name); font-size: 0.86rem; }
 .home-name span { margin-left: auto; }
-.node { display: grid; grid-template-columns: 8px minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 0.6rem; align-items: center; padding: 0.22rem 0.65rem; border-top: 1px solid var(--seam); font: 0.76rem/1.5 var(--mono); color: var(--ink); cursor: pointer; }
+.node { display: grid; grid-template-columns: 8px minmax(0, 1.3fr) minmax(0, 1fr) 17ch; gap: 0.6rem; align-items: center; padding: 0.22rem 0.65rem; border-top: 1px solid var(--seam); font: 0.76rem/1.5 var(--mono); color: var(--ink); cursor: pointer; }
 .node:hover { background: var(--raised); }
 .node::before { content: ""; width: 8px; height: 8px; background: var(--good); }
 .node.paused::before { background: var(--warn); }
 .node.stopped::before { background: var(--stop); }
 .node span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* How often it has run is at the right edge, in a column as wide for every node: were it as
+   wide as what is written in it, the kinds beside it would begin where each row's ends. */
+.node span:last-child { text-align: right; }
 .ports { padding: 0.25rem 0.65rem 0.45rem 1.9rem; font: 0.72rem/1.6 var(--mono); color: var(--faint); border-top: 1px dashed var(--seam); word-break: break-all; }
 .ports b { color: var(--ink); font-weight: 600; }
+.ports .rate { color: var(--ink); }
 /* What is offered for the word being typed: all of it, in a few rows that are scrolled where there is more. */
 .offers { display: flex; flex-wrap: wrap; gap: 0.35rem; padding: 0 1rem; max-height: 7.4rem; overflow: auto; }
 .offers:not(:empty) { padding-block: 0.1rem 0.7rem; }

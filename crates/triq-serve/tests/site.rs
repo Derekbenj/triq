@@ -110,6 +110,7 @@ fn the_page_is_served_to_this_machines_own_browser_and_to_no_other_page_in_it() 
     // With it, the help says what can be asked, and Quit is taken.
     let help = json_of(&site.answer(&request("GET", "/api/help", Some(&token), Value::Null)));
     let asks = ["GET /api/state", "GET /api/machine", "POST /api/command", "POST /api/start", "POST /api/stop"];
+    let asks = asks.into_iter().chain(["GET /api/rates"]);
     let more = ["POST /api/shutdown", "POST /api/forget", "GET /api/usage", "GET /api/records", "POST /api/records"];
     let more = more.into_iter().chain(["POST /api/takes", "POST /api/printed"]);
     for asked in asks.into_iter().chain(more) {
@@ -195,6 +196,9 @@ fn the_page_is_told_which_runtimes_there_are_and_one_it_names_is_shut_down() -> 
     let machine = json_of(&site.answer(&request("GET", "/api/machine", Some(&token), Value::Null)));
     let whole = machine.as_array().unwrap().iter().find(|home| home["runtime"] == name.as_str()).expect("the runtime");
     assert!(whole["nodes"] == json!([]) && whole["factories"] == json!([]) && whole["pools"].is_array(), "{whole}");
+    // And how fast samples pass through the ports there are, each by its name.
+    let rates = json_of(&site.answer(&request("GET", "/api/rates", Some(&token), Value::Null)));
+    assert!(rates.as_object().is_some_and(|rates| rates.values().all(Value::is_number)), "{rates}");
 
     // Named, the runtime is asked to shut down.
     json_of(&site.answer(&request("POST", "/api/shutdown", Some(&token), json!({ "runtime": name }))));

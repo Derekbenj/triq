@@ -2,7 +2,7 @@
 // and sends what is clicked and what is typed. It starts programs and stops them, and has a
 // line for the commands of the triq tool. To draw what is inside a runtime is the workbench's.
 import { mark } from '/hero.js';
-import { added, age, another, batch, clash, commands, completed, doing, earlier, families, family, fieldsOf, free, hint, kindIn, line, named, ofKind, offers, options, others, registered, running, said, sheet, shown, shows, standing } from '/logic.js';
+import { added, age, another, batch, clash, commands, completed, doing, earlier, families, family, fieldsOf, filterIn, free, hint, kindIn, line, matching, named, ofKind, offers, options, others, rate, registered, running, said, sheet, shown, shows, standing } from '/logic.js';
 
 const token = document.querySelector('meta[name=triq-token]').content;
 const $ = (id) => document.getElementById(id);
@@ -41,12 +41,13 @@ const view = {
   missed: 0,
   gone: false,
   quit: null,
-  // The command line. What the tool can be told; the machine as it was last looked at, and
-  // when; the lines that were typed, the newest last, each with what came of it, and how each
-  // was last drawn; the nodes of a list whose ports are shown; and what to bring back with
-  // the arrow keys.
+  // The command line. What the tool can be told; the machine as it was last looked at, how
+  // fast samples passed through its ports then, and when that was; the lines that were typed,
+  // the newest last, each with what came of it, and how each was last drawn; the nodes of a
+  // list whose ports are shown; and what to bring back with the arrow keys.
   known: [],
   machine: [],
+  rates: {},
   looked: 0,
   lines: [],
   answers: new Map(),
@@ -435,18 +436,19 @@ function drawRunning() {
 
 // ---- The command line ----
 
-// Look at the whole machine: for a list, and for what is offered as a line is typed.
+// Look at the whole machine, and at how fast samples pass through its ports: for a list, and
+// for what is offered as a line is typed.
 async function look() {
   view.looked = Date.now();
-  view.machine = await api('/api/machine').catch(() => view.machine);
-  return view.machine;
+  [view.machine, view.rates] = await Promise.all([api('/api/machine'), api('/api/rates')]).catch(() => [view.machine, view.rates]);
+  return { machine: view.machine, rates: view.rates };
 }
 
 // What a port carries, as the tool writes it.
 const carried = ({ message }) => `${message.name}${message.slice ? '[]' : ''}${message.header ? ` + ${message.header}` : ''}`;
 
-// A node as a row of a list. A click shows its ports under it: what each input hears, and how
-// many inputs each output is heard by.
+// A node as a row of a list. A click shows its ports under it: what each input hears, how many
+// inputs each output is heard by, and how fast samples pass through each.
 function nodeRow(entry, home, node) {
   const key = `${entry.key}|${home.runtime}/${node.name}`;
   const fold = () => {
@@ -459,23 +461,32 @@ function nodeRow(entry, home, node) {
   const runs = node.placement === null ? '' : `${node.runs} runs`;
   const row = h(`div.node.${standing(node)}`, { onclick: fold, title: `${standing(node)}, ${where}: click for its ports` }, h('span', {}, node.name), h('span.dim', {}, node.kind || where), h('span.dim', {}, runs));
   if (!view.unfolded.has(key)) return row;
+  // After what a port carries: nothing for one that has no rate yet.
+  const passing = (port) => {
+    const said = rate(entry.rates, port);
+    return said && [', ', h('span.rate', {}, said)];
+  };
   const heard = (source) => h('div', {}, `← ${source.output}: ${source.received} received, ${source.lost} lost, ${source.latency_us} us`);
-  const inputs = node.inputs.map((input) => h('div', {}, h('b', {}, `in ${input.port.name}`), ` ${carried(input.port)}`, input.sources.map(heard)));
-  const outputs = node.outputs.map((output) => h('div', {}, h('b', {}, `out ${output.port.name}`), ` ${carried(output.port)} → ${output.subscribers} ${output.subscribers === 1 ? 'input' : 'inputs'}, ${output.sent} sent`));
+  const inputs = node.inputs.map((input) => h('div', {}, h('b', {}, `in ${input.port.name}`), ` ${carried(input.port)}`, passing(`${home.runtime}/${node.name}/${input.port.name}`), input.sources.map(heard)));
+  const outputs = node.outputs.map((output) => h('div', {}, h('b', {}, `out ${output.port.name}`), ` ${carried(output.port)} → ${output.subscribers} ${output.subscribers === 1 ? 'input' : 'inputs'}`, passing(output.service), `, ${output.sent} sent`));
   const panic = typeof node.state !== 'string' && h('div', {}, `stopped by a panic: ${node.state.Stopped}`);
   return [row, h('div.ports', {}, panic, inputs, outputs, inputs.length + outputs.length === 0 && 'it has no ports')];
 }
 
 // The machine as `triq list` tells it, drawn: each runtime, the kinds it offers, and its nodes.
+// Narrowed by a pattern, it is the nodes the pattern is found in.
 function listed(entry) {
   if (entry.machine.length === 0) return [h('p.dim', {}, 'No runtime is running on this machine.')];
-  return entry.machine.map((home) => {
-    const pools = home.pools.map((pool) => `pool ${pool.name} ×${pool.threads}`).join(', ');
+  const machine = entry.filter === undefined ? entry.machine : matching(entry.machine, entry.filter);
+  if (machine.length === 0) return [h('p.dim', {}, 'No node on this machine has that in its name, its kind or its group.')];
+  return machine.map((home) => {
+    // Said after the runtime's name as one: two pieces of text side by side would run together.
+    const pools = home.pools.map((pool) => `, pool ${pool.name} ×${pool.threads}`).join('');
     const kinds = home.factories.map((factory) => factory.kind).join(', ');
     return h(
       'div.home',
       {},
-      h('div.home-name', {}, h('b', {}, home.runtime), `pid ${home.pid}`, pools, h('span', {}, `${home.nodes.length} ${home.nodes.length === 1 ? 'node' : 'nodes'}`)),
+      h('div.home-name', {}, h('b', {}, home.runtime), `pid ${home.pid}${pools}`, h('span', {}, `${home.nodes.length} ${home.nodes.length === 1 ? 'node' : 'nodes'}`)),
       kinds && h('div.ports', {}, h('b', {}, 'kinds '), kinds),
       home.nodes.map((node) => nodeRow(entry, home, node)),
     );
@@ -626,9 +637,15 @@ async function run(line) {
   view.lines = [...view.lines, entry].slice(-40);
   $('answers').scrollTop = 0;
   drawAnswers();
-  const only = kindIn(typed);
-  if (['list', 'watch', 'json'].includes(typed) || only) {
-    Object.assign(entry, { machine: await look(), kind: typed === 'json' || only ? 'json' : 'list', only, live: typed === 'watch' });
+  const [only, filter] = [kindIn(typed), filterIn(typed)];
+  if (['list', 'watch', 'json'].includes(typed) || only || filter !== undefined) {
+    try {
+      // What is no pattern is said to be none, before anything is looked at.
+      if (filter !== undefined) matching([], filter);
+      Object.assign(entry, { ...(await look()), kind: typed === 'json' || only ? 'json' : 'list', only, filter, live: typed.startsWith('watch') });
+    } catch (problem) {
+      Object.assign(entry, { kind: 'wrong', text: `${JSON.stringify(filter)} is not a pattern that can be looked for: ${problem.message}` });
+    }
   } else {
     try {
       const { started, asked } = await api('/api/command', { line: typed });
@@ -752,7 +769,7 @@ async function refresh() {
     view.missed = 0;
     // The list that is kept up to date is looked at again once a second.
     const live = view.lines.find((entry) => entry.live);
-    if (live && Date.now() - view.looked > 900) Object.assign(live, { machine: await look(), stamp: live.stamp + 1 });
+    if (live && Date.now() - view.looked > 900) Object.assign(live, { ...(await look()), stamp: live.stamp + 1 });
     ended(false);
     draw();
     drawPrinted();

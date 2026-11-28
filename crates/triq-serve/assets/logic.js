@@ -155,6 +155,7 @@ export function offers(line, known, programs, machine) {
   else if (['connect', 'disconnect'].includes(command) && place === 2) names = inputs.filter((input) => !from || carries(input.port) === carries(from.port)).map((input) => input.name);
   else if (['set', 'change', 'group', 'pause', 'resume', 'remove'].includes(command) && place === 1) names = nodes;
   else if (command === 'shutdown' && place === 1) names = runtimes;
+  else if (['list', 'watch'].includes(command) && place === 1) names = ['--filter'];
   else if (command === 'json' && place === 1) names = ['--kind'];
   else if (command === 'json' && place === 2 && typed[1] === '--kind') names = kinds(machine);
   return names.filter((name) => name.startsWith(piece) && name !== piece);
@@ -172,6 +173,33 @@ export const kindIn = (typed) => typed.match(/^json\s+--kind\s+(\S+)$/)?.[1];
 export const ofKind = (machine, kind) => {
   const narrowed = machine.map((each) => ({ ...each, factories: each.factories.filter((factory) => factory.kind === kind), nodes: each.nodes.filter((node) => node.kind === kind) }));
   return narrowed.filter((each) => each.factories.length + each.nodes.length > 0);
+};
+
+// The pattern that a line narrows the list by, as `watch --filter alpha` does: as it is typed,
+// or in the quotes a terminal needs around one that has more than letters in it. None for
+// `list` and `watch` alone, which are all of it, and for any other line.
+export const filterIn = (typed) => {
+  const named = typed.match(/^(?:list|watch)\s+--filter\s+(?:'([^']*)'|"([^"]*)"|(\S+))$/);
+  return named ? (named[1] ?? named[2] ?? named[3]) : undefined;
+};
+
+// What the tool prints for `list --filter`: the nodes that a pattern is found in, which is a
+// regular expression: in the name, written runtime/node, in the kind, or in the group. Each
+// runtime that has such a node, with those alone and without the kinds it offers. What is no
+// pattern is thrown back.
+export const matching = (machine, pattern) => {
+  const found = new RegExp(pattern);
+  const has = (home, node) => [`${home.runtime}/${node.name}`, node.kind, node.group ?? ''].some((said) => found.test(said));
+  const narrowed = machine.map((home) => ({ ...home, factories: [], nodes: home.nodes.filter((node) => has(home, node)) }));
+  return narrowed.filter((home) => home.nodes.length > 0);
+};
+
+// How fast samples pass through a port, by its name as runtime/node/port, as the workbench
+// writes it: `120/s`. Nothing for a port that has no rate yet.
+export const rate = (rates, port) => {
+  const passing = rates[port];
+  if (passing === undefined) return '';
+  return `${passing.toFixed(passing >= 10 || passing === 0 ? 0 : 1)}/s`;
 };
 
 // A line with an offer taken: it stands where the last word was being typed, with a space
@@ -198,7 +226,7 @@ export const standing = (node) => (typeof node.state === 'string' ? node.state.t
 
 // The cheat sheet: what each command of the tool is for, and which go together.
 const SHEET = [
-  ['Look', { list: 'Every runtime, the kinds of node it offers, and its nodes. Click a node for its ports.', watch: 'The list, kept up to date until something else is typed.', json: 'The same as JSON, as a program would read it: all of it, or with --kind what is of one kind, its nodes and the factory that makes them.', fields: 'The numbers inside what an output sends, each by its name.' }],
+  ['Look', { list: 'Every runtime, the kinds of node it offers, and its nodes. Click a node for its ports, and how fast samples pass through each. With --filter, only the nodes a pattern is found in: in the name, written runtime/node, in the kind or in the group.', watch: 'The list, kept up to date until something else is typed. It takes --filter as the list does.', json: 'The same as JSON, as a program would read it: all of it, or with --kind what is of one kind, its nodes and the factory that makes them.', fields: 'The numbers inside what an output sends, each by its name.' }],
   ['Make and remove', { spawn: 'Make a node of a kind that the runtime offers. Its settings are JSON, in quotes.', remove: 'Take a node away.' }],
   ['Wire', { connect: 'Have an input hear an output. Both must carry the same message.', disconnect: 'Cut that wire.' }],
   ['Change', { change: 'Change the settings named, and leave the others.', set: 'Give a node all of its settings anew: one that is left out is its default again.', group: 'Put a node in a group, or with no name in none.', pause: 'Keep a node from running.', resume: 'Let it run again.' }],

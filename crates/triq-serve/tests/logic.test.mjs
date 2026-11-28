@@ -1,7 +1,7 @@
 // What the page works out from what it is told, tried with node: `node --test`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { added, age, another, batch, clash, commands, completed, doing, earlier, families, family, fieldsOf, found, free, hint, kindIn, line, named, ofKind, offers, options, others, registered, running, said, sheet, shown, shows, standing } from '../assets/logic.js';
+import { added, age, another, batch, clash, commands, completed, doing, earlier, families, family, fieldsOf, filterIn, found, free, hint, kindIn, line, matching, named, ofKind, offers, options, others, rate, registered, running, said, sheet, shown, shows, standing } from '../assets/logic.js';
 
 // A program that was started, as the page is told of it.
 const one = (id, program, told, more = {}) => ({ id, program, told: told ? told.split(' ') : [], pid: 100 + id, runtime: null, nodes: null, seconds: 5, stopping: false, ended: null, failed: false, printed: [], ...more });
@@ -155,7 +155,7 @@ test('what is being typed is offered its ending: a command, a program, or a name
   assert.deepEqual(offer('connect robot/imu/pose '), ['desk/viewer/pose', 'robot/smoother/raw']);
   assert.deepEqual(offer('connect robot/imu/ticks '), ['desk/viewer/count']);
   // Nothing is offered that is typed already, or after a program's name.
-  assert.deepEqual([offer('shutdown robot'), offer('workbench '), offer('list ')], [[], [], []]);
+  assert.deepEqual([offer('shutdown robot'), offer('workbench '), offer('pause robot/imu ')], [[], [], []]);
   // An offer taken stands in the place of what was being typed, with room for the next word.
   assert.equal(completed('triq connect robot/imu', 'robot/imu/pose'), 'triq connect robot/imu/pose ');
   assert.equal(completed('sp', 'spawn'), 'spawn ');
@@ -176,6 +176,34 @@ test('of the machine as JSON, what is of one kind is its nodes and the factory t
   // The line to try is of a kind that is there, or all of it where there is none.
   const tried = (machine) => sheet([{ command: 'json', takes: '[--kind <kind>]', about: '' }], machine, [])[0].entries[0].example;
   assert.deepEqual([tried(MACHINE), tried([])], ['json --kind filter', 'json']);
+});
+
+test('a list is narrowed to the nodes a pattern is found in, and a port has how fast samples pass through it', () => {
+  const [desk, robot] = MACHINE;
+  // As the tool prints it for `list --filter`: a runtime with the nodes the pattern is found in, and without the kinds it offers.
+  const only = (home, ...nodes) => ({ ...home, factories: [], nodes });
+  // The pattern is looked for in a node's name, written runtime/node, and in its kind.
+  assert.deepEqual(matching(MACHINE, 'robot/s'), [only(robot, robot.nodes[1])]);
+  assert.deepEqual(matching(MACHINE, '^filter$'), [only(robot, robot.nodes[1])]);
+  // It is a regular expression: one of several, and where a name begins or ends.
+  assert.deepEqual(matching(MACHINE, 'imu|viewer'), [only(desk, desk.nodes[0]), only(robot, robot.nodes[0])]);
+  assert.deepEqual(matching(MACHINE, '^(desk|robot)/.*e.$'), [only(desk, desk.nodes[0]), only(robot, robot.nodes[1])]);
+  assert.deepEqual(matching(MACHINE, 'no such node'), []);
+  // And in the group a node is in, if it is in one.
+  const grouped = [{ ...robot, nodes: [{ ...robot.nodes[0], group: 'sensing/inertial' }, robot.nodes[1]] }];
+  assert.deepEqual(matching(grouped, '^sensing'), [only(grouped[0], grouped[0].nodes[0])]);
+  // What is no pattern is refused.
+  assert.throws(() => matching(MACHINE, 'imu('));
+  // The line that narrows a list names the pattern, in the quotes a terminal needs around some or without.
+  assert.deepEqual(['list --filter imu', 'watch  --filter  alpha|bravo', "watch --filter 'alpha|bravo'", 'list --filter "a b"'].map(filterIn), ['imu', 'alpha|bravo', 'alpha|bravo', 'a b']);
+  // `list` and `watch` alone are all of it, and any other line is the tool's to read.
+  assert.deepEqual(['list', 'watch', 'list --filter', 'list --filter a b', 'list imu', 'json --filter imu'].map(filterIn), [undefined, undefined, undefined, undefined, undefined, undefined]);
+  // The word is offered after either command, and nothing after it: a pattern is anything.
+  const offer = (line) => offers(line, ['list', 'watch'], [], MACHINE);
+  assert.deepEqual([offer('list '), offer('watch --f'), offer('watch --filter '), offer('list --filter imu ')], [['--filter'], ['--filter'], [], []]);
+  // How fast samples pass through a port is written as the workbench writes it: nothing for a port that has no rate yet.
+  const rates = { 'robot/imu/pose': 400.2, 'robot/imu/ticks': 59.94, 'robot/smoother/raw': 9.94, 'robot/smoother/smooth': 1, 'desk/viewer/pose': 0 };
+  assert.deepEqual(['robot/imu/pose', 'robot/imu/ticks', 'robot/smoother/raw', 'robot/smoother/smooth', 'desk/viewer/pose', 'desk/viewer/count'].map((port) => rate(rates, port)), ['400/s', '60/s', '9.9/s', '1.0/s', '0/s', '']);
 });
 
 test('what the tool printed is read as what it is', () => {

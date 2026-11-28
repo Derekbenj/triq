@@ -335,6 +335,12 @@ The program that asks owns nothing. Each request is carried out by the runtime
 that owns the node, and a refusal comes back as the same error it would raise
 locally.
 
+A runtime counts the samples its ports send and receive, and says when the newest was sent.
+Two answers of `discover` say from that how fast samples pass through every port:
+`triq::rates(&before, &after)` is samples a second for each, by its name as
+`runtime/node/port`, timed by when the samples were sent, so that sixty a second reads 60
+and not 58 or 62.
+
 A node's settings are changed in two ways, and `Runtime` has the same two:
 
 | Call | Command | What the node's settings become |
@@ -370,6 +376,7 @@ which builds it on the fork. Its commands:
 
 ```text
 triq list                 # or `triq watch` to keep it on screen
+triq list --filter 'alpha|bravo'   # only the nodes a pattern is found in; `watch` takes it too
 triq json                 # the same as JSON, for a program to read
 triq json --kind filter   # only what is of one kind: its nodes, and the factory that makes them
 triq spawn robot filter filter_2 --pool dsp --params '{"alpha":0.5}'
@@ -381,6 +388,19 @@ triq fields robot/imu/pose          # the numbers inside what an output sends
 triq pause | resume | remove robot/filter_2
 triq workbench                      # run the program triq-workbench
 ```
+
+**`--filter` narrows the list to the nodes a pattern is found in.** The pattern is a regular
+expression, looked for in each node's name, written `runtime/node`, in its kind, and in its
+group. So `triq watch --filter alpha` is every node with `alpha` in one of those,
+`'alpha|bravo'` the nodes of either, `'^robot/'` the nodes of one runtime, and `'^imu$'` the
+nodes of the kind `imu`. In a terminal, a pattern with more than letters in it goes in quotes.
+A runtime that has such a node is listed with those nodes alone, and without the kinds it
+offers; a runtime that has none is left out.
+
+**`triq watch` says how fast samples pass through each port.** From its second look at the
+machine on, each input and output has its rate after what it carries, `in  imu: Imu, 400/s`:
+samples a second, counted from one look to another half a second or more after it. An input's
+is the sum over the outputs it hears. `triq list` looks once, and has no rates.
 
 **The tool is the way to the other programs of triq.** A program of triq is called `triq-` and
 a name: `triq-workbench`, or a program of a project built on triq, such as a
@@ -474,8 +494,11 @@ hand, is the workbench's, which is one of the programs the page starts.
   kinds a runtime offers, and for the second end of a wire only the inputs that take what the
   output sends. All of them are shown, in a few rows that scroll. Tab takes what is offered, and the arrows bring back what was typed before.
   What comes of a line is under it, drawn for what it is: `list` as the runtimes with their
-  kinds and their nodes, a node's ports under it at a click, and `watch` the same, kept up to
-  date; `fields` and `help` as tables; a command that printed nothing as `done`; one that
+  kinds and their nodes, a node's ports under it at a click, each with how fast samples pass
+  through it, and `watch` the same, kept up to date; either with `--filter` and a pattern as
+  the nodes the pattern is found in, as the tool lists them (the page reads the pattern as
+  JavaScript reads a regular expression, the tool and the terminal as Rust's `regex-lite`
+  does: what is written above is the same in both); `fields` and `help` as tables; a command that printed nothing as `done`; one that
   failed with what the tool said. The name of a program typed there starts the program, as its
   button does. The tool itself is run for each line, so a command does what it does in a
   terminal; the list is drawn from what the runtimes report, which is what `triq json` prints.
@@ -516,6 +539,7 @@ too, and `triq-serve` prints how as it starts:
 ```sh
 curl -H 'x-triq-token: <the token it printed>' http://127.0.0.1:7474/api/help    # what can be asked
 curl -H 'x-triq-token: ...' http://127.0.0.1:7474/api/state                     # the programs, and what runs
+curl -H 'x-triq-token: ...' http://127.0.0.1:7474/api/rates                     # samples a second through each port
 curl -H 'x-triq-token: ...' -d '{"program": "workbench", "told": ""}' http://127.0.0.1:7474/api/start
 curl -H 'x-triq-token: ...' -d '{"id": 1}' http://127.0.0.1:7474/api/stop
 curl -H 'x-triq-token: ...' -d '{"line": "pause robot/filter"}' http://127.0.0.1:7474/api/command
@@ -527,7 +551,7 @@ curl -H 'x-triq-token: ...' -d '{"line": "pause robot/filter"}' http://127.0.0.1
 | `src/site.rs` | the page and its parts, the requests under `/api/`, and who is answered |
 | `src/programs.rs` | programs started as processes of their own, those an earlier `triq-serve` left running, the tool run with a line that was typed, what they print, and stopping them |
 | `src/records.rs` | what is kept on disk of each program that was started, and the folder that was chosen for it |
-| `src/feed.rs` | the runtimes of the machine as they are seen, and one asked to shut down, off the thread that answers |
+| `src/feed.rs` | the runtimes of the machine as they are seen, how fast samples pass through their ports, and one asked to shut down, off the thread that answers |
 | `assets/app.js`, `logic.js` | the page: what it draws and sends, and what it works out, which `node --test` tries |
 | `src/logic.rs` | what the page works out, in Rust, for the terminal to work out the same: `logic.js` function by function |
 | `src/term.rs`, `term/draw.rs`, `term/line.rs`, `term/look.rs`, `term/squares.rs` | `--term`: what is selected and typed and what the keys do, how it is drawn, the command line, the page's colours, and what is drawn in squares: the name, the graph behind it, the headings |
@@ -1311,10 +1335,11 @@ of a message.
 | `runtime/local.rs` | 176 | factories whose nodes the application runs |
 | `runtime/group.rs` | 133 | which group a node is in, and kinds that create a group of nodes |
 | `control.rs`, `remote.rs` | 548 | requests between programs, discovery, change announcements |
-| `inventory.rs`, `error.rs`, `raw.rs`, `lib.rs` | 453 | report types, what a change makes of settings, the error type, iceoryx2 type names |
-| `programs.rs` | 101 | the programs of triq on the machine, and the folders registered to hold them |
+| `inventory.rs`, `error.rs`, `raw.rs`, `lib.rs` | 457 | report types, what a change makes of settings, the error type, iceoryx2 type names |
+| `rates.rs` | 74 | how fast samples pass through each port, from two reports of the machine |
+| `programs.rs` | 124 | the programs of triq on the machine, and the folders registered to hold them |
 
-About 3,890 lines including comments, plus the derive macros (108) and the command-line tool (266).
+About 3,990 lines including comments, plus the derive macros (108) and the command-line tool (350).
 Tests are in `crates/triq/tests`, one file per subject.
 
 ## Measurements
