@@ -336,10 +336,12 @@ that owns the node, and a refusal comes back as the same error it would raise
 locally.
 
 A runtime counts the samples its ports send and receive, and says when the newest was sent.
-Two answers of `discover` say from that how fast samples pass through every port:
-`triq::rates(&before, &after)` is samples a second for each, by its name as
-`runtime/node/port`, timed by when the samples were sent, so that sixty a second reads 60
-and not 58 or 62.
+A program that watches the machine works out from that how fast samples pass through every
+port. It keeps a `triq::Rates` and gives it every answer of `discover`: `rates.take(&machine)`
+is samples a second for each port, by its name as `runtime/node/port`. A rate is counted over
+the last three seconds, or as long as `Rates::over` is told, so that a port which sends once
+a second reads 1, and not 1 and 0 in turn; and it is timed by when the samples were sent, so
+that sixty a second reads 60, and not 58 or 62.
 
 A node's settings are changed in two ways, and `Runtime` has the same two:
 
@@ -399,8 +401,9 @@ offers; a runtime that has none is left out.
 
 **`triq watch` says how fast samples pass through each port.** From its second look at the
 machine on, each input and output has its rate after what it carries, `in  imu: Imu, 400/s`:
-samples a second, counted from one look to another half a second or more after it. An input's
-is the sum over the outputs it hears. `triq list` looks once, and has no rates.
+samples a second, counted over the last three seconds. An input's is the sum over the outputs
+it hears. A port that stops sending reads as it did for those three seconds, and then 0.
+`triq list` looks once, and has no rates.
 
 **The tool is the way to the other programs of triq.** A program of triq is called `triq-` and
 a name: `triq-workbench`, or a program of a project built on triq, such as a
@@ -695,7 +698,8 @@ In `Runtimes`, `Graph` and `Details`:
   those: with two rigs on one controller, a click on one rig greys the other and what hangs on
   it. A click beside the cards brings the colours back.
 - The box over `Runtimes` finds runtimes: type part of a name, or a process as `Runtimes` writes
-  it, and those that have every word in their name or in their process are listed alone.
+  it, and those that have every word in their name or in their process are listed alone. A
+  word is a pattern, as `triq list --filter` takes one: `alpha|bravo` is either.
 - Click a kind in `Runtimes` to create a node: name, thread or pool, settings. The form stays after
   `Create`, under the next name that is free, for another node of the kind. A kind that is a group
   of nodes says so on its button, `New group pair` beside `New filter`, and has a line around
@@ -854,7 +858,10 @@ and Windows, Ctrl takes the place of `Cmd`; on a Mac it works as well.
   its dot: choose one to list its numbers alone, or `every runtime`. The second searches the
   list: it lists what has every word typed there in its name, `runtime/node/port`, or in the
   name of the output it hears, in capitals or not. So `alpha` lists all of a vehicle called so,
-  `estimator` every estimator, and `alpha estimate` what sends or hears an estimate there. What
+  `estimator` every estimator, and `alpha estimate` what sends or hears an estimate there. A
+  word is a pattern, as `triq list --filter` takes one: `alpha|bravo` is either vehicle,
+  `^quadcopter/` what begins so, `(state|estimate)$` what ends in one of the two; and a word
+  is looked for as it is written too, so one that is no pattern finds what it says. What
   is found is open, and can be folded away; with nothing typed the list is folded as it was.
 - Open an output to see the `numbers inside` its messages, each with its value in the newest
   message: `translation[0]`, `header.width`, the `length` of a slice. They can be dragged onto
@@ -899,6 +906,11 @@ and Windows, Ctrl takes the place of `Cmd`; on a Mac it works as well.
   as usual, and on no chart until it is dragged onto one. The `×` beside a name removes that line.
 - `Show the last`, written on every chart, sets how many seconds of the past that chart shows, up
   to the one hour that is kept. A new chart shows thirty.
+- A chart is drawn as fast with half an hour across it as with a second. Where a number has
+  many more points across the chart than the chart has pixels, it is drawn from the lowest and
+  the highest value of each stretch of them, which are kept as the points come in: the picture
+  is the one all the points would make. What is said under the pointer is read from the point
+  itself.
 - A chart of numbers over time reaches from one round value to another that take in what it
   shows, written at its right edge: the one at its top and the one at its bottom. It keeps to
   them. A value that would go outside widens it on that side, to a round value again, and it
@@ -1070,7 +1082,9 @@ number is kept from the moment it is put on a chart.
 `graph.rs` (the drawing as plain data: cards, pins, wires and groups),
 `draft.rs` (the changes a draft holds, as plain data), `colors.rs` (a colour
 per runtime), `history.rs` (what connections and outputs did, as plain data),
-`signals.rs` (the numbers inside messages), `settings.rs` (a node's settings as they are
+`signals.rs` (the numbers inside messages), `past.rs` (the past of one number, and what of it a
+chart draws where its points are many), `search.rs` (the words typed into a box that searches,
+each a pattern), `settings.rs` (a node's settings as they are
 edited, and which of them to ask for), `recording.rs` (a recording: its files and their lines), `reach.rs` (the workbench as a
 runtime with its recorder for a node), `charts.rs` (the charts, with the
 list of numbers, the lines over time, the curves of numbers against each other,
@@ -1336,10 +1350,10 @@ of a message.
 | `runtime/group.rs` | 133 | which group a node is in, and kinds that create a group of nodes |
 | `control.rs`, `remote.rs` | 548 | requests between programs, discovery, change announcements |
 | `inventory.rs`, `error.rs`, `raw.rs`, `lib.rs` | 457 | report types, what a change makes of settings, the error type, iceoryx2 type names |
-| `rates.rs` | 74 | how fast samples pass through each port, from two reports of the machine |
+| `rates.rs` | 129 | how fast samples pass through each port, from the reports of the machine of late |
 | `programs.rs` | 124 | the programs of triq on the machine, and the folders registered to hold them |
 
-About 3,990 lines including comments, plus the derive macros (108) and the command-line tool (350).
+About 4,050 lines including comments, plus the derive macros (108) and the command-line tool (341).
 Tests are in `crates/triq/tests`, one file per subject.
 
 ## Measurements

@@ -2,6 +2,25 @@
 
 ## Not yet released
 
+- **A rate is counted over the last three seconds.** The tool, `triq-serve` and the workbench
+  counted a rate from one look at the machine to the next, half a second or a second on, so a
+  port that sends once a second read 1 and 0 in turn. They keep a `triq::Rates` now, which is
+  given every report of the machine and counts each port's rate from the newest reading that
+  is three seconds old; `Rates::over` takes another length. A port has its rate from its
+  second report on, as before. One that stops sending reads as it did for three seconds, and
+  then 0, where it read 0 at the next look before.
+- **A chart is drawn as fast zoomed out as zoomed in.** Every frame, a chart went through
+  every point it showed of every line: with half an hour of a number that comes four hundred
+  times a second, 690,000 points a line, 6.6 ms a line a frame. Beside the points of a number
+  the workbench now keeps the lowest and highest value of each stretch of them, and a chart
+  with many more points across it than pixels is given those: 0.06 ms for the same line, and
+  the same picture. What is said under the pointer is found without going through the points,
+  and is still the value of the point itself. A number's past takes a fifth more room.
+- **The workbench's two boxes that search take patterns.** In the box over `Runtimes` and in
+  the one over the list of numbers, each word is a regular expression, as `triq list --filter`
+  takes one: `alpha|bravo`, `^quadcopter/`, `(state|estimate)$`. Each word is still to be
+  found, in capitals or not, and is looked for as it is written too, so that what was typed
+  before finds what it found.
 - **`triq list` and `triq watch` take `--filter <pattern>`, and `triq watch` says how fast
   samples pass through each port.** A pattern is a regular expression, looked for in each
   node's name, written `runtime/node`, in its kind and in its group: `triq watch --filter
@@ -18,11 +37,12 @@
   denied`. iceoryx2 narrows what a new folder is let have for the moment in which it binds a
   socket; the outer folder, made in that moment, could not be gone into to make the inner. Each
   folder is now given its mode before the next is made in it.
-- **`triq::rates` is what two reports of the machine say of rates.** Samples a second through
-  every port, by its name, from two answers of `discover`. It is the workbench's own, moved
-  into triq with `Reading` and `seconds_between`, which it is made of, so that the tool and
-  `triq-serve` say the same numbers as the workbench writes beside its pins. `triq` depends on
-  one crate more for the pattern: `regex-lite`, which has none under it.
+- **`triq::Rates` is what the reports of the machine say of rates.** Samples a second through
+  every port, by its name, from the answers of `discover`. It began as the workbench's own
+  working out of the rates beside its pins, moved into triq with `Reading` and
+  `seconds_between`, which it is made of, so that the tool and `triq-serve` say the same
+  numbers. `triq` depends on one crate more for the pattern: `regex-lite`, which has none
+  under it.
 - **An input is shown outside its group though something inside feeds it.** As an output
   is, below. Inside a group, `Group Input` now has one pin more, and a wire dragged from an
   input to it puts that input on the card of the group, to be fed from outside as well as
