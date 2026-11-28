@@ -96,3 +96,30 @@ fn a_folder_that_is_made_can_be_used_whatever_the_mask_of_the_process_was() {
     assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
     std::fs::write(folder.join("a file"), "in it").expect("it can be written in");
 }
+
+/// And while it is narrow, a folder is made in a folder that is not there yet either: this
+/// test runs itself again in a process whose mask is narrow from its start, and makes them
+/// there. Made all at once, the first could not be gone into to make the second.
+#[cfg(unix)]
+#[test]
+fn a_folder_in_a_folder_is_made_while_the_mask_of_the_process_is_narrow() {
+    use std::os::unix::fs::PermissionsExt;
+    const NARROW: &str = "TRIQ_SERVE_MADE_UNDER_A_NARROW_MASK";
+    if let Some(folder) = std::env::var_os(NARROW) {
+        let folder = PathBuf::from(folder).join("one").join("two");
+        make(&folder).expect("make it");
+        std::fs::write(folder.join("a file"), "in it").expect("it can be written in");
+        return;
+    }
+    let folder = folder("narrow");
+    let again = "umask 177 && exec \"$0\" --exact a_folder_in_a_folder_is_made_while_the_mask_of_the_process_is_narrow";
+    let itself = std::env::current_exe().expect("this program");
+    let ran = std::process::Command::new("sh").args(["-c", again]).arg(itself).env(NARROW, &folder).output();
+    let ran = ran.expect("run it again");
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
+    let two = folder.join("one").join("two");
+    assert_eq!(std::fs::read_to_string(two.join("a file")).expect("the file"), "in it");
+    for part in [&folder, &folder.join("one"), &two] {
+        assert_eq!(std::fs::metadata(part).expect("it is there").permissions().mode() & 0o777, 0o755);
+    }
+}

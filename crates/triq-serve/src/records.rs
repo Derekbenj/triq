@@ -11,12 +11,18 @@ use std::path::{Path, PathBuf};
 /// A folder is made with what the mask of the process leaves of the mode asked for, and that
 /// mask is the whole process's: iceoryx2 narrows it for the moment in which it binds a socket,
 /// on whatever thread that is. A folder made in that moment could not be gone into. So each
-/// folder that is made here is given its mode again once it is there.
+/// folder that is made here is given its mode again once it is there, and before the next is
+/// made in it: the outermost first.
 pub fn make(folder: &Path) -> std::io::Result<()> {
-    let made: Vec<&Path> = folder.ancestors().take_while(|part| !part.exists()).collect();
-    std::fs::create_dir_all(folder)?;
-    #[cfg(unix)]
-    for part in made {
+    let missing = |part: &&Path| !part.as_os_str().is_empty() && !part.exists();
+    let missing: Vec<&Path> = folder.ancestors().take_while(missing).collect();
+    for part in missing.into_iter().rev() {
+        match std::fs::create_dir(part) {
+            // Something else made it in the meantime, and it is that one's to give a mode.
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            made => made?,
+        }
+        #[cfg(unix)]
         std::fs::set_permissions(part, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     }
     Ok(())
