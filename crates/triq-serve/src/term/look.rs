@@ -1,86 +1,127 @@
-//! How the terminal looks: the colours of the page, dark and light, and triq's name in the
-//! squares of the page's letters.
+//! How the terminal looks: the colours of the page, dark and light, each by what it is for
+//! there.
 use crate::logic::family;
 use ratatui::style::{Color, Style};
-use ratatui::text::{Line, Span};
 
-/// The colours of the page, by what they are for there. Of each letter of the name, and of
-/// each heading: its face, and the side behind it.
+/// The colours of the page. Of each colour of the name and the headings: the face of a letter,
+/// its side, and what is behind that.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
     pub light: bool,
+    /// The grounds: of the page, of its top, and of the strip of counts under that.
     pub bg: Color,
     pub top: Color,
     pub strip: Color,
+    /// A card; something on a card, as a plain button is; and what is selected.
+    pub surface: Color,
     pub raised: Color,
+    pub lifted: Color,
+    /// What is sunk in: where a program's lines and the tool's answers are.
+    pub well: Color,
     pub line: Color,
+    pub edge: Color,
     pub text: Color,
     pub ink: Color,
     pub dim: Color,
     pub faint: Color,
     pub accent: Color,
     pub good: Color,
+    pub good_well: Color,
     pub warn: Color,
     pub bad: Color,
-    pub stop: Color,
+    pub bad_well: Color,
     pub name: Color,
     pub prompt: Color,
-    pub pink: [Color; 2],
-    pub yellow: [Color; 2],
-    pub cyan: [Color; 2],
-    pub green: [Color; 2],
+    pub pink: [Color; 3],
+    pub yellow: [Color; 3],
+    pub cyan: [Color; 3],
+    pub green: [Color; 3],
+    /// How much of a family's own colour its name is written in: the rest is the text's.
+    pub tint: f64,
+    /// The graph behind the top: its cards, the lines on them, and how much of a wire's
+    /// colour shows.
+    pub card: Color,
+    pub card_line: Color,
+    pub wires: f64,
 }
 
 const fn rgb(hex: u32) -> Color {
     Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
+/// What starts something is green and what stops something is pink, on the dark page and on
+/// the light: the button's colour, and that of the word on it.
+pub const GO: (Color, Color) = (rgb(0x62f08a), rgb(0x0f2417));
+pub const STOP: (Color, Color) = (rgb(0xff5fa8), rgb(0x2b0c1b));
+/// What dims the page behind a window in front of it, and how much of it shows.
+pub const VEIL: (Color, f64) = (rgb(0x0b0a12), 0.7);
+
 pub const DARK: Look = Look {
     light: false,
     bg: rgb(0x11111b),
     top: rgb(0x151424),
     strip: rgb(0x1c1a29),
-    raised: rgb(0x302a42),
+    surface: rgb(0x1a1927),
+    raised: rgb(0x211e30),
+    lifted: rgb(0x302a42),
+    well: rgb(0x0d0c15),
     line: rgb(0x353243),
+    edge: rgb(0x575063),
     text: rgb(0xf4f1f9),
     ink: rgb(0xd6d2e3),
     dim: rgb(0xb6b1c5),
     faint: rgb(0x8f899f),
     accent: rgb(0xc7afff),
     good: rgb(0x62f08a),
+    good_well: rgb(0x16261f),
     warn: rgb(0xffd23f),
     bad: rgb(0xff9dc8),
-    stop: rgb(0xff5fa8),
+    bad_well: rgb(0x2a1723),
     name: rgb(0x38d6ff),
     prompt: rgb(0xffd23f),
-    pink: [rgb(0xff5fa8), rgb(0xc41f79)],
-    yellow: [rgb(0xffd23f), rgb(0xf08a1c)],
-    cyan: [rgb(0x38d6ff), rgb(0x168bcb)],
-    green: [rgb(0x62f08a), rgb(0x1fa957)],
+    pink: [rgb(0xff5fa8), rgb(0xc41f79), rgb(0x7a1050)],
+    yellow: [rgb(0xffd23f), rgb(0xf08a1c), rgb(0xb0500f)],
+    cyan: [rgb(0x38d6ff), rgb(0x168bcb), rgb(0x0b5788)],
+    green: [rgb(0x62f08a), rgb(0x1fa957), rgb(0x0f6c37)],
+    tint: 1.0,
+    card: rgb(0x24213a),
+    card_line: rgb(0x2f2b47),
+    wires: 0.26,
 };
 
+/// On the light page what is behind a letter's face is not nearly as dark: what reads as depth
+/// against a dark page reads as dirt against a light one.
 pub const LIGHT: Look = Look {
     light: true,
     bg: rgb(0xf6f5fb),
     top: rgb(0xe9e8f1),
     strip: rgb(0xdfdde9),
-    raised: rgb(0xe3dff1),
+    surface: rgb(0xffffff),
+    raised: rgb(0xefedf7),
+    lifted: rgb(0xe3dff1),
+    well: rgb(0xf2f1f9),
     line: rgb(0xd8d4e6),
+    edge: rgb(0xb7b1cb),
     text: rgb(0x1d1b2b),
     ink: rgb(0x34314a),
     dim: rgb(0x58536d),
     faint: rgb(0x746e89),
     accent: rgb(0x6a45c8),
     good: rgb(0x128a42),
+    good_well: rgb(0xe3f7ea),
     warn: rgb(0xc98300),
     bad: rgb(0xc2196f),
-    stop: rgb(0xd6297d),
+    bad_well: rgb(0xfde8f1),
     name: rgb(0x0b7fb5),
     prompt: rgb(0xf59b14),
-    pink: [rgb(0xff5fa8), rgb(0xee3f92)],
-    yellow: [rgb(0xffc21f), rgb(0xf59b14)],
-    cyan: [rgb(0x2cc3f7), rgb(0x18a0dd)],
-    green: [rgb(0x3ad676), rgb(0x22b45c)],
+    pink: [rgb(0xff5fa8), rgb(0xee3f92), rgb(0xd6297d)],
+    yellow: [rgb(0xffc21f), rgb(0xf59b14), rgb(0xe07c0a)],
+    cyan: [rgb(0x2cc3f7), rgb(0x18a0dd), rgb(0x1284bd)],
+    green: [rgb(0x3ad676), rgb(0x22b45c), rgb(0x1a964b)],
+    tint: 0.62,
+    card: rgb(0xd9d6e6),
+    card_line: rgb(0xc9c5dc),
+    wires: 0.42,
 };
 
 /// Whether the terminal says its ground is light: some say what their colours are in
@@ -90,10 +131,23 @@ pub fn system_light() -> bool {
     ground.is_some_and(|ground| ground == 7 || ground == 15)
 }
 
+/// So much of a colour, and for the rest what is under it: a colour that is partly seen through.
+pub fn mixed(colour: Color, under: Color, part: f64) -> Color {
+    let (Color::Rgb(r, g, b), Color::Rgb(under_r, under_g, under_b)) = (colour, under) else { return colour };
+    let mix = |over: u8, under: u8| (f64::from(over) * part + f64::from(under) * (1.0 - part)).round() as u8;
+    Color::Rgb(mix(r, under_r), mix(g, under_g), mix(b, under_b))
+}
+
 impl Look {
-    /// Letters of that colour on the page's ground.
+    /// Letters of that colour, on whatever ground they are drawn on.
     pub fn of(&self, colour: Color) -> Style {
-        Style::new().fg(colour).bg(self.bg)
+        Style::new().fg(colour)
+    }
+
+    /// The ground of what stands a little out of what it is on: a plain button, a box that is
+    /// typed in, a word that is set apart.
+    pub fn out_of(&self, on: Color) -> Color {
+        mixed(self.text, on, 0.1)
     }
 
     /// The colour of a program's family, as the page has it: a family the page has no colour
@@ -109,48 +163,6 @@ impl Look {
             "stack" => 0xff5fa8,
             other => SPARE[other.chars().map(|letter| letter as usize).sum::<usize>() % SPARE.len()],
         };
-        // Two parts of the colour to one of the letters' own.
-        let darker = |part: u32, text: u8| ((part * 2 + u32::from(text)) / 3) as u8;
-        match (self.light, self.text) {
-            (true, Color::Rgb(r, g, b)) => {
-                Color::Rgb(darker(hex >> 16 & 255, r), darker(hex >> 8 & 255, g), darker(hex & 255, b))
-            }
-            _ => rgb(hex),
-        }
-    }
-
-    /// triq's name, as on the page: four letters of squares, each in its colour, with its side
-    /// showing behind it, one square down and to the right. Three lines of half squares.
-    pub fn mark(&self) -> Vec<Line<'static>> {
-        const LETTERS: [[&str; 5]; 4] = [
-            ["#####", "..#..", "..#..", "..#..", "..#.."],
-            ["####.", "#...#", "####.", "#..#.", "#...#"],
-            ["#####", "..#..", "..#..", "..#..", "#####"],
-            [".###.", "#...#", "#...#", "#..#.", ".##.#"],
-        ];
-        let colours = [self.pink, self.yellow, self.cyan, self.green];
-        let mut squares = [[None; 25]; 6];
-        // The sides first, and the faces over them.
-        for (shift, part) in [(1, 1), (0, 0)] {
-            for (letter, rows) in LETTERS.iter().enumerate() {
-                for (row, squares_of) in rows.iter().enumerate() {
-                    for (column, _) in squares_of.chars().enumerate().filter(|(_, square)| *square == '#') {
-                        squares[row + shift][letter * 6 + column + shift] = Some(colours[letter][part]);
-                    }
-                }
-            }
-        }
-        let half = |upper: Option<Color>, lower: Option<Color>| match (upper, lower) {
-            (None, None) => Span::styled(" ", Style::new().bg(self.top)),
-            (Some(upper), None) => Span::styled("▀", Style::new().fg(upper).bg(self.top)),
-            (None, Some(lower)) => Span::styled("▄", Style::new().fg(lower).bg(self.top)),
-            (Some(upper), Some(lower)) => Span::styled("▀", Style::new().fg(upper).bg(lower)),
-        };
-        let line = |row: usize| {
-            Line::from(
-                (0..25).map(|column| half(squares[row * 2][column], squares[row * 2 + 1][column])).collect::<Vec<_>>(),
-            )
-        };
-        (0..3).map(line).collect()
+        mixed(rgb(hex), self.text, self.tint)
     }
 }

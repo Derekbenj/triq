@@ -14,7 +14,10 @@
   told arguments, stopped and found again, the tool's command line with what it offers, the
   cheat sheet, pasted lines, the settings, and Quit that stops what runs or leaves it running.
   It asks the application the page's own requests, and works out what to show with the
-  page's logic, in Rust and under the page's tests, so that the two do the same.
+  page's logic, in Rust and under the page's tests, so that the two do the same. It is drawn
+  as near to the page as letters come: the name in squares over the faint graph, the headings
+  in squares where the window is tall enough, cards with their family's colour at the edge,
+  green for what starts and pink for what stops, and the page behind a window in front dimmed.
 - **The workbench's runtimes are found by name or by process, and a kind that makes a group
   says so.** A box over `Runtimes` lists the runtimes that have what is typed in their name or
   in their process. A kind that is a group of nodes has `New group` on its button, and a line

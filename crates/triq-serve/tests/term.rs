@@ -4,7 +4,9 @@
 #![cfg(unix)]
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::style::Color;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use triq_serve::feed::Feed;
@@ -12,6 +14,7 @@ use triq_serve::programs::Programs;
 use triq_serve::records::Records;
 use triq_serve::site::Site;
 use triq_serve::term::Term;
+use triq_serve::term::look::{DARK, GO, STOP, VEIL, mixed};
 
 /// A folder of a test's own, which is empty.
 fn folder(tag: &str, of: &str) -> PathBuf {
@@ -55,17 +58,66 @@ fn term(tag: &str, programs: Vec<(String, PathBuf)>) -> Term {
     term
 }
 
-/// The terminal as it is drawn, line by line, in a window of that many letters and lines.
-fn drawn(term: &Term, width: u16, height: u16) -> String {
+/// The terminal as it is drawn, in a window of that many letters and lines: every letter
+/// with its colours.
+fn buffer(term: &Term, width: u16, height: u16) -> Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a terminal that is none");
     terminal.draw(|frame| term.draw(frame)).expect("draw it");
-    let buffer = terminal.backend().buffer();
+    terminal.backend().buffer().clone()
+}
+
+/// The same, line by line, as its letters alone.
+fn drawn(term: &Term, width: u16, height: u16) -> String {
+    let buffer = buffer(term, width, height);
     let line = |y: u16| (0..width).map(|x| buffer[(x, y)].symbol()).collect::<String>().trim_end().to_owned();
     (0..height).map(line).collect::<Vec<_>>().join("\n")
 }
 
+/// In a window that is tall and wide: there the headings are in squares, as triq's name is.
 fn seen(term: &Term) -> String {
     drawn(term, 130, 44)
+}
+
+/// In a window that is low: there the headings are in letters.
+fn low(term: &Term) -> String {
+    drawn(term, 130, 30)
+}
+
+/// Where words are first drawn in the tall window, and the colours they are drawn in there: of
+/// their letters, and of the ground under them.
+fn colours(term: &Term, words: &str) -> ((u16, u16), Color, Color) {
+    colours_on(term, words, words)
+}
+
+/// The same of words on the first line that says something else too.
+fn colours_on(term: &Term, line: &str, words: &str) -> ((u16, u16), Color, Color) {
+    let (buffer, seen) = (buffer(term, 130, 44), seen(term));
+    let found = seen.lines().enumerate().find(|(_, each)| each.contains(line) && each.contains(words));
+    let (y, line) = found.unwrap_or_else(|| panic!("no line says {line:?} and {words:?}:\n{seen}"));
+    let x = line[..line.find(words).expect("it is in the line")].chars().count();
+    let cell = &buffer[(x as u16, y as u16)];
+    ((x as u16, y as u16), cell.fg, cell.bg)
+}
+
+/// For a human to look at: with `TRIQ_TERM_PICTURES` naming a folder, what is drawn is written
+/// there as a terminal is sent it, colours and all, and `cat` shows it.
+fn picture(term: &Term, name: &str, (width, height): (u16, u16)) {
+    use ratatui::style::Modifier;
+    let Some(folder) = std::env::var_os("TRIQ_TERM_PICTURES") else { return };
+    let buffer = buffer(term, width, height);
+    let colour = |ground: u8, colour: Color| match colour {
+        Color::Rgb(r, g, b) => format!(";{ground};2;{r};{g};{b}"),
+        _ => String::new(),
+    };
+    let cell = |x: u16, y: u16| {
+        let cell = &buffer[(x, y)];
+        let bold = if cell.modifier.contains(Modifier::BOLD) { ";1" } else { "" };
+        let under = if cell.modifier.contains(Modifier::UNDERLINED) { ";4" } else { "" };
+        format!("\x1b[0{}{}{bold}{under}m{}", colour(38, cell.fg), colour(48, cell.bg), cell.symbol())
+    };
+    let line = |y: u16| (0..width).map(|x| cell(x, y)).collect::<String>() + "\x1b[0m\n";
+    let all = (0..height).map(line).collect::<String>();
+    std::fs::write(PathBuf::from(folder).join(format!("{name}.txt")), all).expect("a picture");
 }
 
 fn press(term: &mut Term, key: KeyCode) {
@@ -95,16 +147,27 @@ fn until(term: &mut Term, mut so: impl FnMut(&str) -> bool) -> bool {
     }
 }
 
-/// What is drawn as running words: without the edges of a window in front, and with the words
-/// that were folded onto a next line following those before them.
+/// What is drawn in a window in front, as running words: what is between its edges, with the
+/// words that were folded onto a next line following those before them.
 fn flowed(seen: &str) -> String {
-    let words = seen.lines().flat_map(|line| line.split_whitespace()).filter(|word| *word != "│");
-    words.collect::<Vec<_>>().join(" ")
+    let between = |line: &str| Some(line[line.find('│')? + '│'.len_utf8()..line.rfind('│')?].to_owned());
+    let lines: Vec<String> = seen.lines().filter(|line| line.matches('│').count() == 2).filter_map(between).collect();
+    lines.iter().flat_map(|line| line.split_whitespace()).collect::<Vec<_>>().join(" ")
 }
 
-/// The line at the foot, which says the keys for what is selected.
-fn foot(seen: &str) -> String {
-    seen.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or_default().to_owned()
+/// The foot of the tall window, which says the keys for what is selected: on as many lines as
+/// they need, which are those on the strip's ground at the bottom.
+fn foot(term: &Term) -> String {
+    foot_in(term, 130, 44)
+}
+
+fn foot_in(term: &Term, width: u16, height: u16) -> String {
+    let (buffer, drawn) = (buffer(term, width, height), drawn(term, width, height));
+    let lines: Vec<&str> = drawn.lines().collect();
+    let on_strip = (0..height).rev().take_while(|y| buffer[(0, *y)].bg == DARK.strip);
+    let mut foot: Vec<&str> = on_strip.map(|y| lines[y as usize]).collect();
+    foot.reverse();
+    foot.join("")
 }
 
 /// The line that is drawn with these words in it.
@@ -120,30 +183,35 @@ fn the_programs_are_listed_with_the_pages_words_and_started_and_stopped_by_keys(
     let mut term =
         term("keys", vec![script("keys", "talker", "echo \"told: $*\"\nsleep 30"), answering("keys", "stack-flyer")]);
     let first = seen(&term);
-    // For a human to look at: `TRIQ_TERM_PICTURE=1 cargo test -p triq-serve --test term -- --nocapture`.
-    if std::env::var_os("TRIQ_TERM_PICTURE").is_some() {
-        eprintln!("{first}");
-    }
-    // What the page says, where the page says it: the top, the counts, the two it shows, and
-    // the programs family by family.
+    picture(&term, "programs", (130, 44));
+    // What the page says, where the page says it: the top with its buttons, the counts, the
+    // two it shows, what each part is of, and the programs family by family.
     for words in [
         "ON THIS MACHINE",
         "Nothing is running",
+        "Dark",
+        "Settings",
+        "Quit",
         "00 running, started here",
         "02 programs to start",
         "Programs",
         "Command line",
-        "RUNNING",
+        "STARTED HERE",
         "Nothing was started yet. Pick a program below, or type its name on the command line",
-        "START A PROGRAM",
+        "AS FROM A TERMINAL",
+        "every family",
+        "find a program",
         "TRIQ",
         "STACK",
     ] {
         assert!(first.contains(words), "nothing says {words:?}:\n{first}");
     }
+    // The headings are in squares there; where the window is low they are in letters.
+    assert!(!first.contains("RUNNING") && !first.contains("START A PROGRAM"), "{first}");
+    assert!(low(&term).contains("RUNNING") && low(&term).contains("START A PROGRAM"), "{}", low(&term));
     assert!(line_with(&first, "talker").contains("Start") && line_with(&first, "flyer").contains("Start"));
     // The keys for what is selected are said at the foot: the first program is, and Enter starts it.
-    assert!(foot(&first).contains("Enter Start") && foot(&first).contains("a arguments"), "{}", foot(&first));
+    assert!(foot(&term).contains("Enter Start") && foot(&term).contains("a arguments"), "{}", foot(&term));
 
     press(&mut term, KeyCode::Enter);
     assert!(
@@ -152,6 +220,7 @@ fn the_programs_are_listed_with_the_pages_words_and_started_and_stopped_by_keys(
         seen(&term)
     );
     let one = seen(&term);
+    picture(&term, "running", (130, 44));
     assert!(one.contains("01 running, started here") && one.contains("started with no arguments"), "{one}");
     assert!(line_with(&one, "· process").contains("running · for"), "{one}");
     // Of the program, how many run, and that the next is one more.
@@ -166,13 +235,14 @@ fn the_programs_are_listed_with_the_pages_words_and_started_and_stopped_by_keys(
     assert!(seen(&term).contains("loud --twice"));
     press(&mut term, KeyCode::Enter);
     assert!(until(&mut term, |seen| seen.contains("2 programs are running") && seen.contains("told: loud --twice")));
-    assert!(seen(&term).contains("started with loud --twice"));
+    // What it was started with is set apart, as the page has it.
+    assert!(line_with(&seen(&term), "loud --twice").contains("started with"), "{}", seen(&term));
 
     // What was started is above the programs, the newest first. Home goes to it; s stops it.
     press(&mut term, KeyCode::Esc);
     press(&mut term, KeyCode::Home);
     let chosen = seen(&term);
-    assert!(foot(&chosen).contains("s Stop") && foot(&chosen).contains("e expand"), "{chosen}");
+    assert!(foot(&term).contains("s Stop") && foot(&term).contains("e expand"), "{chosen}");
     letter(&mut term, 's');
     assert!(
         until(&mut term, |seen| seen.contains("1 program is running") && seen.contains("stopped · after")),
@@ -181,7 +251,7 @@ fn the_programs_are_listed_with_the_pages_words_and_started_and_stopped_by_keys(
     );
     // One that has ended is started again as it was, or cleared away.
     let ended = seen(&term);
-    assert!(["r Start again", "a With arguments", "c Clear"].iter().all(|key| foot(&ended).contains(key)), "{ended}");
+    assert!(["r Start again", "a With arguments", "c Clear"].iter().all(|key| foot(&term).contains(key)), "{ended}");
     letter(&mut term, 'c');
     assert!(until(&mut term, |seen| !seen.contains("stopped · after")));
     letter(&mut term, 'S');
@@ -193,6 +263,7 @@ fn a_program_says_what_it_takes_under_its_box_and_tab_takes_an_option() {
     let mut term = term("takes", vec![answering("takes", "stack-flyer")]);
     letter(&mut term, 'a');
     let asked = seen(&term);
+    picture(&term, "arguments", (130, 44));
     // In the program's own words, and the options it names to take with Tab.
     assert!(
         asked.contains("usage: triq-stack-flyer [--runtime <name>] [--fast]") && asked.contains("twice the pace"),
@@ -244,24 +315,23 @@ fn what_runs_and_what_can_be_started_are_found_by_words_and_by_family() {
     press(&mut term, KeyCode::Esc);
     assert!(seen(&term).contains("flyer") && seen(&term).contains("talker"));
     press(&mut term, KeyCode::End);
-    let of = |seen: &str| line_with(seen, "START A PROGRAM");
+    // The family that is shown is said beside the box that finds, as the page has the two.
+    let of = |seen: &str| line_with(seen, "find a program");
     letter(&mut term, 'f');
     let triq = seen(&term);
-    assert!(of(&triq).contains("family: triq") && triq.contains("talker") && !triq.contains("flyer"), "{triq}");
+    assert!(of(&triq).contains("triq ▾") && triq.contains("talker") && !triq.contains("flyer"), "{triq}");
     letter(&mut term, 'f');
     let stack = seen(&term);
-    assert!(of(&stack).contains("family: stack") && stack.contains("flyer") && !stack.contains("talker"), "{stack}");
+    assert!(of(&stack).contains("stack ▾") && stack.contains("flyer") && !stack.contains("talker"), "{stack}");
     letter(&mut term, 'f');
-    assert!(of(&seen(&term)).contains("family: every family"));
+    assert!(of(&seen(&term)).contains("every family ▾"));
     letter(&mut term, 'S');
     assert!(until(&mut term, |seen| seen.contains("Nothing is running")));
 }
 
 /// The colour of the ground it is drawn on.
-fn ground(term: &Term) -> ratatui::style::Color {
-    let mut terminal = Terminal::new(TestBackend::new(130, 44)).expect("a terminal that is none");
-    terminal.draw(|frame| term.draw(frame)).expect("draw it");
-    terminal.backend().buffer()[(0, 20)].bg
+fn ground(term: &Term) -> Color {
+    buffer(term, 130, 44)[(0, 20)].bg
 }
 
 fn ctrl(term: &mut Term, letter: char) {
@@ -290,11 +360,15 @@ fn quit_asks_whether_what_runs_is_stopped_or_left_running_and_ctrl_c_leaves_it()
     assert!(until(&mut term, |seen| seen.contains("1 program is running")));
     letter(&mut term, 'q');
     let asked = seen(&term);
+    picture(&term, "quit", (130, 44));
     // In the page's words, and with its three answers.
     let about = "One program that was started here is running. It does not depend on triq serve: stop it with it, or leave it running, and the next triq serve finds it again.";
     assert!(flowed(&asked).contains(about) && asked.contains("Esc Stay"), "{asked}");
     let answers = line_with(&asked, "Stay");
     assert!(answers.contains("Stop it and quit") && answers.contains("Leave it running"), "{answers}");
+    // What is behind the question is dimmed, as the page is; and the answer that stops is pink.
+    assert_eq!(ground(&term), mixed(VEIL.0, DARK.bg, VEIL.1));
+    assert_eq!(colours(&term, "Stop it and quit").2, STOP.0);
     // Esc is to stay. The second answer leaves what runs running, and ends this.
     press(&mut term, KeyCode::Esc);
     assert!(term.over().is_none() && !seen(&term).contains("Leave it running"));
@@ -320,12 +394,12 @@ fn quit_asks_whether_what_runs_is_stopped_or_left_running_and_ctrl_c_leaves_it()
 
 #[test]
 fn it_is_shown_dark_or_light_or_as_the_terminal_is_and_that_is_remembered() {
-    use ratatui::style::Color;
     let (dark, light) = (Color::Rgb(0x11, 0x11, 0x1b), Color::Rgb(0xf6, 0xf5, 0xfb));
     let mut term = term("theme", Vec::new());
     assert_eq!(ground(&term), dark);
     // t goes from one to the next: the one that is chosen is raised at the top, as on the page.
     letter(&mut term, 't');
+    picture(&term, "light", (130, 44));
     assert_eq!(ground(&term), light);
     assert!(line_with(&seen(&term), "Dark").contains("Light") && line_with(&seen(&term), "Dark").contains("Auto"));
     // The next one starts as this one was left: it is kept beside where the records' folder is.
@@ -348,20 +422,21 @@ fn what_a_program_printed_is_shown_under_it_and_in_a_window_as_large_as_the_term
     assert!(until(&mut term, |seen| seen.contains("line 59 of sixty")), "{}", seen(&term));
     // Under its name is the last line it printed; o shows its last lines, and hides them again.
     press(&mut term, KeyCode::Home);
-    assert!(!seen(&term).contains("line 55 of sixty") && foot(&seen(&term)).contains("o what it printed"));
+    assert!(!seen(&term).contains("line 55 of sixty") && foot(&term).contains("o what it printed"));
     letter(&mut term, 'o');
     let open = seen(&term);
     assert!(open.contains("line 52 of sixty") && !open.contains("line 51 of sixty"), "{open}");
-    assert!(foot(&open).contains("o hide what it printed"));
+    assert!(foot(&term).contains("o hide what it printed"));
     letter(&mut term, 'o');
     assert!(!seen(&term).contains("line 55 of sixty"));
 
     // e puts it in a window in front of everything: more of it, and where all of it is.
     letter(&mut term, 'e');
     let large = seen(&term);
+    picture(&term, "expanded", (130, 44));
+    assert!(low(&term).contains("TALKER"), "its name is over it:\n{}", low(&term));
     for words in [
         "WHAT IT PRINTED",
-        "TALKER",
         "started with no arguments",
         "line 59 of sixty",
         "line 30 of sixty",
@@ -370,7 +445,7 @@ fn what_a_program_printed_is_shown_under_it_and_in_a_window_as_large_as_the_term
     ] {
         assert!(large.contains(words), "nothing says {words:?}:\n{large}");
     }
-    assert!(!large.contains("START A PROGRAM") && !large.contains("line 0 of sixty"), "{large}");
+    assert!(!large.contains("AS FROM A TERMINAL") && !large.contains("line 0 of sixty"), "{large}");
     // It is scrolled back to its beginning, and to its end again.
     press(&mut term, KeyCode::Home);
     let back = seen(&term);
@@ -379,7 +454,7 @@ fn what_a_program_printed_is_shown_under_it_and_in_a_window_as_large_as_the_term
     assert!(seen(&term).contains("line 59 of sixty"));
     // Esc collapses it, and the programs are as they were.
     press(&mut term, KeyCode::Esc);
-    assert!(seen(&term).contains("START A PROGRAM") && !seen(&term).contains("WHAT IT PRINTED"));
+    assert!(seen(&term).contains("AS FROM A TERMINAL") && !seen(&term).contains("WHAT IT PRINTED"));
     close(term);
 }
 
@@ -389,10 +464,17 @@ fn the_command_line_takes_what_would_be_typed_after_triq_and_shows_what_comes_of
     letter(&mut term, '2');
     let empty = seen(&term);
     assert!(
-        empty.contains("COMMAND LINE") && empty.contains("Type what you would type after triq in a terminal"),
+        empty.contains("THE TRIQ TOOL") && empty.contains("Type what you would type after triq in a terminal"),
         "{empty}"
     );
-    assert!(!empty.contains("START A PROGRAM") && foot(&empty).contains("Enter Run"), "{empty}");
+    assert!(low(&term).contains("COMMAND LINE"), "{}", low(&term));
+    assert!(!empty.contains("AS FROM A TERMINAL") && foot(&term).contains("Enter Run"), "{empty}");
+    // The page's buttons are still at the top, without their keys: here a key is a letter of the line.
+    let top = line_with(&empty, "Settings");
+    assert!(top.contains("Quit") && !top.contains("q Quit") && !top.contains(", Settings"), "{top}");
+    // What runs the line is green, as what starts is; and the two under the heading are there.
+    assert_eq!(colours(&term, " Run").2, GO.0);
+    assert!(line_with(&empty, "Cheat sheet").contains("Answers") && line_with(&empty, "Cheat sheet").contains("Clear"));
 
     // What the command takes is said under the line as it is typed, and Tab takes what is offered.
     write(&mut term, "li");
@@ -433,24 +515,26 @@ fn the_command_line_takes_what_would_be_typed_after_triq_and_shows_what_comes_of
         seen(&term)
     );
     press(&mut term, KeyCode::Esc);
-    assert!(until(&mut term, |seen| seen.contains("1 program is running") && seen.contains("started with loud")));
+    assert!(until(&mut term, |seen| seen.contains("1 program is running") && seen.contains("started with  loud")));
 
     // Several lines pasted at once are asked about, and run one after another.
     letter(&mut term, '2');
     term.paste("# two of them\npause robot/first\n$ triq pause robot/second\n");
     let pasted = seen(&term);
-    assert!(pasted.contains("2 lines were pasted.") && foot(&pasted).contains("Enter Run them"), "{pasted}");
-    assert!(foot(&pasted).contains("Esc Forget them") && !pasted.contains("asked: pause robot/first"));
+    assert!(pasted.contains("2 lines were pasted.") && foot(&term).contains("Enter Run them"), "{pasted}");
+    assert!(foot(&term).contains("Esc Forget them") && !pasted.contains("asked: pause robot/first"));
     press(&mut term, KeyCode::Enter);
     assert!(until(&mut term, |seen| seen.contains("asked: pause robot/first")
         && seen.contains("asked: pause robot/second")));
     let both = seen(&term);
+    picture(&term, "line", (130, 44));
     let at = |words: &str| both.find(words).unwrap();
     assert!(at("asked: pause robot/second") < at("asked: pause robot/first"), "the newest first:\n{both}");
 
     // The cheat sheet is in the place of the answers: its lines to try are typed with Enter.
     press(&mut term, KeyCode::BackTab);
     let sheet = seen(&term);
+    picture(&term, "sheet", (130, 44));
     assert!(sheet.contains("LOOK") && sheet.contains("Every runtime, the kinds of node it offers"), "{sheet}");
     assert!(
         sheet.contains("A program is started by its name") && !sheet.contains("asked: pause robot/first"),
@@ -471,8 +555,9 @@ fn the_settings_register_a_folder_with_the_tool_and_move_the_records() {
     let mut term = term("settings", Vec::new());
     letter(&mut term, ',');
     let settings = seen(&term);
+    picture(&term, "settings", (130, 44));
+    assert!(low(&term).contains("SETTINGS"), "{}", low(&term));
     for words in [
-        "SETTINGS",
         "WHERE PROGRAMS ARE LOOKED FOR",
         "No folder is registered.",
         "WHERE WHAT WAS STARTED IS KEPT",
@@ -503,10 +588,132 @@ fn the_settings_register_a_folder_with_the_tool_and_move_the_records() {
     press(&mut term, KeyCode::Enter);
     assert!(seen(&term).contains("is not a folder by its whole path"), "{}", seen(&term));
     press(&mut term, KeyCode::Esc);
-    assert!(!seen(&term).contains("SETTINGS"));
+    assert!(!seen(&term).contains("WHERE PROGRAMS ARE LOOKED FOR"));
     let site = term.into_site();
     assert_eq!(site.programs.records.folder(), other);
     assert_eq!(triq_serve::records::chosen(&site.choice), Some(other));
+}
+
+/// For a human to look at, where pictures are asked for: as many programs as a robot has, of
+/// several families, with some of them started and one ended.
+fn gallery() {
+    if std::env::var_os("TRIQ_TERM_PICTURES").is_none() {
+        return;
+    }
+    let names = [
+        "talker",
+        "workbench",
+        "algorithm-controllers",
+        "algorithm-estimators",
+        "algorithm-sensors",
+        "peripheral-xbox",
+        "physics-rapier",
+        "simulator-bevy",
+        "simulator-bevy-views",
+        "stack-quadcopter",
+    ];
+    let prints = "echo \"step 1205: world at 30125 ms, 4 bodies, 0 lost\"\nsleep 30";
+    let mut term = term("gallery", names.iter().map(|name| script("gallery", name, prints)).collect());
+    for program in ["stack-quadcopter", "talker"] {
+        letter(&mut term, '/');
+        write(&mut term, program);
+        press(&mut term, KeyCode::Enter);
+        letter(&mut term, '/');
+        ctrl(&mut term, 'u');
+        press(&mut term, KeyCode::Esc);
+    }
+    until(&mut term, |seen| seen.contains("2 programs are running") && seen.contains("step 1205"));
+    press(&mut term, KeyCode::Home);
+    letter(&mut term, 's');
+    until(&mut term, |seen| seen.contains("stopped · after"));
+    picture(&term, "many", (130, 44));
+    picture(&term, "many-low", (110, 30));
+    letter(&mut term, 't');
+    picture(&term, "many-light", (130, 44));
+    letter(&mut term, 't');
+    letter(&mut term, 't');
+    close(term);
+}
+
+/// The half blocks that squares are drawn with.
+fn squares(symbol: &str) -> bool {
+    ["▀", "▄"].contains(&symbol)
+}
+
+#[test]
+fn it_looks_as_the_page_does_with_its_name_in_squares_and_its_buttons_in_their_colours() {
+    let mut term = term("look", vec![script("look", "talker", "sleep 30"), script("look", "stack-flyer", "sleep 30")]);
+    let drawn = buffer(&term, 130, 44);
+    // The top is triq's name in squares, each letter in its colour, over a faint graph that
+    // is drawn in squares too, to the right of what is said.
+    let top = |from: u16, to: u16| (0..6).flat_map(move |y| (from..to).map(move |x| (x, y)));
+    let name: Vec<Color> = top(2, 36).filter(|at| squares(drawn[*at].symbol())).map(|at| drawn[at].fg).collect();
+    for face in [DARK.pink[0], DARK.yellow[0], DARK.cyan[0], DARK.green[0]] {
+        assert!(name.contains(&face), "no letter of the name is {face:?}");
+    }
+    let graph: Vec<Color> = top(70, 130).filter(|at| squares(drawn[*at].symbol())).map(|at| drawn[at].fg).collect();
+    assert!(graph.contains(&DARK.card) && graph.contains(&mixed(DARK.pink[0], DARK.top, DARK.wires)), "{graph:?}");
+
+    // Of the two it shows, the one that is shown is raised, over a line of the accent.
+    let ((x, y), _, raised) = colours(&term, "Programs");
+    assert_eq!(raised, DARK.lifted);
+    assert_eq!((drawn[(x, y + 1)].symbol(), drawn[(x, y + 1)].fg), ("▔", DARK.accent));
+    let ((x, y), _, flat) = colours(&term, "Command line");
+    assert_eq!((flat, drawn[(x, y + 1)].symbol()), (DARK.surface, " "));
+    // The same of how it is shown: dark, of the three.
+    let ((x, y), _, chosen) = colours(&term, "Dark");
+    assert_eq!((chosen, drawn[(x, y + 1)].symbol()), (DARK.lifted, "▔"));
+
+    // A heading is in squares of its colour under the line that says what it is of.
+    let ((x, y), over, _) = colours(&term, "── STARTED HERE");
+    assert_eq!(over, DARK.accent);
+    let heading: Vec<Color> =
+        (x..x + 30).filter(|x| squares(drawn[(*x, y + 1)].symbol())).map(|x| drawn[(x, y + 1)].fg).collect();
+    assert!(heading.len() > 12 && heading.iter().all(|colour| DARK.green.contains(colour)), "{heading:?}");
+
+    // A program is a card: the one that is selected stands out of the others. What starts it
+    // is green, with dark words on it; and what opens its box is words in the accent.
+    assert_eq!(colours(&term, "talker").2, DARK.lifted);
+    assert_eq!(colours(&term, "flyer").2, DARK.surface);
+    let (_, ink, button) = colours(&term, " Start");
+    assert_eq!((button, ink), GO);
+    assert_eq!(colours(&term, "arguments").1, DARK.accent);
+
+    // One that runs is a card too, and what stops it is pink. The page then has one button more.
+    assert!(!seen(&term).contains("Stop all"));
+    press(&mut term, KeyCode::Enter);
+    assert!(until(&mut term, |seen| seen.contains("1 program is running")), "{}", seen(&term));
+    let (_, ink, button) = colours_on(&term, "talker", " Stop");
+    assert_eq!((button, ink), STOP);
+    assert_eq!(colours(&term, "started with no arguments").2, DARK.surface);
+    assert!(line_with(&seen(&term), "Settings").contains("Stop all"), "{}", seen(&term));
+    let running = line_with(&seen(&term), "what it printed");
+    assert!(running.contains("expand"), "{running}");
+
+    picture(&term, "narrow", (84, 30));
+    picture(&term, "small", (64, 18));
+    gallery();
+    // Each of the page's buttons has its key before its word, and the foot leaves those out.
+    let top = line_with(&seen(&term), "Settings");
+    assert!(["t  Dark", ", Settings", "S Stop all", "q Quit"].iter().all(|button| top.contains(button)), "{top}");
+    assert!(!foot(&term).contains("Quit") && foot(&term).contains("Tab Command line"));
+    // In a window too narrow for them, the foot says their keys.
+    let narrow = self::drawn(&term, 110, 30);
+    assert!(
+        line_with(&narrow, "Dark").contains("Auto") && !line_with(&narrow, "Dark").contains("Settings"),
+        "{narrow}"
+    );
+    assert!(foot_in(&term, 110, 30).contains(", Settings") && foot_in(&term, 110, 30).contains("q Quit"), "{narrow}");
+    // Where they do not fit on one line the foot has two, and no key is left unsaid.
+    let small = foot_in(&term, 64, 18);
+    assert!(
+        ["Enter Start another", "a arguments", "Tab Command line", "S Stop all", "q Quit"]
+            .iter()
+            .all(|key| small.contains(key)),
+        "{small}"
+    );
+    assert!(self::drawn(&term, 64, 18).contains("1 program is running"));
+    close(term);
 }
 
 /// The program itself: `--term` is among what it says it takes, and where there is no terminal

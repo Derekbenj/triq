@@ -3,16 +3,16 @@
 //! came of each line, the newest first, or the cheat sheet. As on the page: a line is done when
 //! the one before it is, `list`, `watch` and `json` are drawn from what the runtimes report,
 //! the name of a program starts it, and the rest is the tool's.
-use super::draw::{span, spread};
-use super::look::Look;
+use super::draw::{button, plain, span, spread};
+use super::look::{GO, Look, STOP};
 use super::{Page, Term, edit};
 use crate::logic::{self, Started};
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Paragraph, Wrap};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -286,14 +286,10 @@ impl Term {
             return vec![("Enter", said("Run them")), ("Esc", said("Forget them"))];
         }
         let other = if self.lines.sheet { "Answers" } else { "Cheat sheet" };
-        let mut all = vec![("Enter", said("Run")), ("Tab", said("takes what is offered"))];
+        // The way back first: where the window is narrow, the last of them are not seen.
+        let mut all = vec![("Enter", said("Run")), ("Esc", said("Programs")), ("Tab", said("takes what is offered"))];
         all.push(("↑↓", said(if self.lines.sheet { "a line to try" } else { "what was typed before" })));
-        all.extend([
-            ("Shift-Tab", said(other)),
-            ("Ctrl-L", said("Clear")),
-            ("PgUp PgDn", said("scroll")),
-            ("Esc", said("Programs")),
-        ]);
+        all.extend([("Shift-Tab", said(other)), ("Ctrl-L", said("Clear")), ("PgUp PgDn", said("scroll"))]);
         all
     }
 
@@ -315,7 +311,7 @@ impl Term {
         let dot = match standing.as_str() {
             "running" => look.good,
             "paused" => look.warn,
-            _ => look.stop,
+            _ => STOP.0,
         };
         let kind = if text(node, "kind").is_empty() { where_.clone() } else { text(node, "kind") };
         lines.push(Line::from(vec![
@@ -360,9 +356,9 @@ impl Term {
         }
     }
 
-    /// The machine as `triq list` tells it, drawn: each runtime, its pools, the kinds it
-    /// offers, and its nodes.
-    fn list_lines(look: &Look, machine: &[Value], lines: &mut Vec<Line<'static>>) {
+    /// The machine as `triq list` tells it, drawn: each runtime, with its name on a bar of its
+    /// own as the page has it, its pools, the kinds it offers, and its nodes.
+    fn list_lines(look: &Look, machine: &[Value], width: usize, lines: &mut Vec<Line<'static>>) {
         if machine.is_empty() {
             lines.push(Line::from(span("No runtime is running on this machine.", look.of(look.dim))));
         }
@@ -374,14 +370,13 @@ impl Term {
                 .map(|pool| format!("pool {} ×{}", named(pool, "name"), pool["threads"].as_u64().unwrap_or(0)))
                 .collect();
             let nodes = members("nodes");
-            lines.push(Line::from(vec![
-                span(named(home, "runtime"), look.of(look.name).add_modifier(Modifier::BOLD)),
-                span(format!("  pid {}  {}", home["pid"].as_u64().unwrap_or(0), pools.join(", ")), look.of(look.dim)),
-                span(
-                    format!("  {} {}", nodes.len(), if nodes.len() == 1 { "node" } else { "nodes" }),
-                    look.of(look.dim),
-                ),
-            ]));
+            let bar = Style::new().bg(look.out_of(look.well));
+            let name = vec![
+                span(format!(" {}", named(home, "runtime")), bar.fg(look.name).add_modifier(Modifier::BOLD)),
+                span(format!("  pid {}  {}", home["pid"].as_u64().unwrap_or(0), pools.join(", ")), bar.fg(look.dim)),
+            ];
+            let count = format!("{} {} ", nodes.len(), if nodes.len() == 1 { "node" } else { "nodes" });
+            lines.push(spread(name, vec![span(count, bar.fg(look.faint))], width, bar));
             let kinds: Vec<String> = members("factories").iter().map(|factory| named(factory, "kind")).collect();
             if !kinds.is_empty() {
                 lines.push(Line::from(vec![
@@ -407,7 +402,7 @@ impl Term {
     }
 
     /// What came of a line, as it is drawn under it; and what is said beside the line.
-    fn answer_lines(&self, look: &Look, entry: &Entry, lines: &mut Vec<Line<'static>>) -> &'static str {
+    fn answer_lines(&self, look: &Look, entry: &Entry, width: usize, lines: &mut Vec<Line<'static>>) -> &'static str {
         let said = |words: String, colour| Line::from(span(words, look.of(colour)));
         let text = |printed: &[String], lines: &mut Vec<Line<'static>>| {
             lines.extend(printed.iter().map(|line| said(line.clone(), look.ink)))
@@ -417,7 +412,7 @@ impl Term {
             Came::Sent => lines.push(said("sent".to_owned(), look.faint)),
             Came::List { machine, live } => {
                 note = if *live { "kept up to date" } else { "" };
-                Self::list_lines(look, machine, lines);
+                Self::list_lines(look, machine, width, lines);
             }
             Came::Json { machine, only } => {
                 let asked = only.as_ref().map_or(machine.clone(), |kind| logic::of_kind(machine, kind));
@@ -493,7 +488,7 @@ impl Term {
                     span(entry.takes, look.of(look.faint)),
                 ]));
                 lines.push(Line::from(span(format!("    {}", entry.about), look.of(look.dim))));
-                let ground = if chosen { look.of(look.text).bg(look.raised) } else { look.of(look.ink) };
+                let ground = if chosen { look.of(look.text).bg(look.lifted) } else { look.of(look.ink) };
                 lines.push(Line::from(vec![
                     span("    ", look.of(look.dim)),
                     span("triq ", ground.fg(look.prompt)),
@@ -511,33 +506,44 @@ impl Term {
         picked
     }
 
-    /// The command line as it is drawn: the line, what its command takes, what is offered,
-    /// and under them the answers or the cheat sheet.
+    /// The command line as it is drawn: its heading, and under it, sunk in as a terminal is, the
+    /// line with what runs it, what its command takes, what is offered, and the answers or the
+    /// cheat sheet.
     pub(super) fn line_page(&self, frame: &mut Frame, look: &Look, area: Rect) {
-        let (width, lines_) = (area.width as usize, &self.lines);
+        let lines_ = &self.lines;
         let tab = |name: &str, shown: bool| {
-            let style = if shown {
-                look.of(look.text).bg(look.raised).add_modifier(Modifier::BOLD)
-            } else {
-                look.of(look.faint)
+            let style = match shown {
+                true => look.of(look.text).bg(look.lifted).add_modifier(Modifier::BOLD),
+                false => look.of(look.dim).bg(look.surface),
             };
             span(format!(" {name} "), style)
         };
-        let heading = vec![
-            span("COMMAND LINE", look.of(look.cyan[0]).add_modifier(Modifier::BOLD)),
-            span("  ── THE TRIQ TOOL", look.of(look.accent)),
+        let right = vec![
+            tab("Answers", !lines_.sheet),
+            tab("Cheat sheet", lines_.sheet),
+            span("  ", Style::new()),
+            plain(look, "Clear", look.bg),
         ];
+        let mut heading = self.heading(look, ("THE TRIQ TOOL", "COMMAND LINE"), look.cyan, right, area.width as usize);
+        heading.push(Line::default());
+        let over = (heading.len() as u16).min(area.height);
+        frame.render_widget(Paragraph::new(heading), Rect { height: over, ..area });
+        let sunk = Rect { y: area.y + over, height: area.height - over, ..area };
+        frame.render_widget(Block::new().style(Style::new().bg(look.well)), sunk);
+        let inside =
+            Rect { x: sunk.x + 2, y: sunk.y + 1, width: sunk.width - 4, height: sunk.height.saturating_sub(1) };
+        let width = inside.width as usize;
+        // The line shows its end, where it is longer than there is room for.
+        let run = button("Run", GO);
+        let room = width.saturating_sub("triq ▸ ".chars().count() + run.width() + 1);
+        let typed = format!("{}█", lines_.line);
+        let typed: String = typed.chars().skip(typed.chars().count().saturating_sub(room)).collect();
         let mut top = vec![
-            spread(
-                heading,
-                vec![tab("Answers", !lines_.sheet), tab("Cheat sheet", lines_.sheet)],
-                width,
-                look.of(look.dim),
-            ),
-            Line::default(),
             Line::from(vec![
                 span("triq ▸ ", look.of(look.prompt).add_modifier(Modifier::BOLD)),
-                span(format!("{}█", lines_.line), look.of(look.text).bg(look.raised)),
+                span(format!("{typed:<room$}"), look.of(look.text).bg(look.out_of(look.well))),
+                span(" ", Style::new()),
+                run,
             ]),
             Line::from(span(logic::hint(&lines_.line, &self.known).unwrap_or_default(), look.of(look.faint))),
         ];
@@ -545,9 +551,8 @@ impl Term {
         if !offers.is_empty() {
             // The first is the one Tab takes.
             let offer = |(at, name): (usize, &String)| {
-                let style =
-                    if at == 0 { look.of(look.accent).bg(look.raised) } else { look.of(look.ink).bg(look.raised) };
-                [span(format!(" {name} "), style), span(" ", look.of(look.dim))]
+                let ink = if at == 0 { look.accent } else { look.ink };
+                [span(format!(" {name} "), look.of(ink).bg(look.out_of(look.well))), span(" ", Style::new())]
             };
             top.push(Line::from(offers.iter().enumerate().flat_map(offer).collect::<Vec<_>>()));
         }
@@ -560,9 +565,9 @@ impl Term {
             top.extend(lines_.batch.iter().map(|line| Line::from(span(format!("  {line}"), look.of(look.ink)))));
         }
         top.push(Line::from(span("─".repeat(width), look.of(look.line))));
-        let height = (top.len() as u16).min(area.height);
-        frame.render_widget(Paragraph::new(top), Rect { height, ..area });
-        let under = Rect { y: area.y + height, height: area.height - height, ..area };
+        let height = (top.len() as u16).min(inside.height);
+        frame.render_widget(Paragraph::new(top), Rect { height, ..inside });
+        let under = Rect { y: inside.y + height, height: inside.height - height, ..inside };
         let mut lines: Vec<Line<'static>> = Vec::new();
         let mut scroll = lines_.scroll;
         if lines_.sheet {
@@ -579,19 +584,16 @@ impl Term {
             for entry in lines_.entries.iter().rev() {
                 let at = lines.len();
                 lines.push(Line::default());
-                let note = self.answer_lines(look, entry, &mut lines);
+                let note = self.answer_lines(look, entry, width, &mut lines);
                 let typed = vec![
                     span("triq ", look.of(look.prompt)),
                     span(entry.line.clone(), look.of(look.text).add_modifier(Modifier::BOLD)),
                 ];
-                lines[at] = spread(typed, vec![span(note, look.of(look.faint))], width, look.of(look.dim));
+                lines[at] = spread(typed, vec![span(note, look.of(look.faint))], width, Style::new());
                 lines.push(Line::default());
             }
         }
         let scroll = scroll.min(lines.len().saturating_sub(1));
-        frame.render_widget(
-            Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }).scroll((scroll as u16, 0)),
-            under,
-        );
+        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((scroll as u16, 0)), under);
     }
 }

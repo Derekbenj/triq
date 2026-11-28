@@ -10,6 +10,7 @@
 mod draw;
 mod line;
 pub mod look;
+pub mod squares;
 
 use crate::http::Request;
 use crate::logic::{self, Home, Known, Registered, Started};
@@ -109,8 +110,10 @@ pub struct Term {
     /// Dark, light, or auto for as the terminal says it is.
     theme: String,
     cursor: Option<Cursor>,
-    /// Whether the programs were last drawn in two columns: the arrows go by that.
+    /// Whether the programs were last drawn in two columns: the arrows go by that. And whether
+    /// the window was tall enough for the headings in squares.
     wide: Cell<bool>,
+    tall: Cell<bool>,
     running: Finder,
     programs: Finder,
     typing: Option<Typing>,
@@ -175,6 +178,7 @@ impl Term {
             theme,
             cursor: None,
             wide: Cell::new(true),
+            tall: Cell::new(true),
             running: Finder::default(),
             programs: Finder::default(),
             typing: None,

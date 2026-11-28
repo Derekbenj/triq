@@ -530,7 +530,7 @@ curl -H 'x-triq-token: ...' -d '{"line": "pause robot/filter"}' http://127.0.0.1
 | `src/feed.rs` | the runtimes of the machine as they are seen, and one asked to shut down, off the thread that answers |
 | `assets/app.js`, `logic.js` | the page: what it draws and sends, and what it works out, which `node --test` tries |
 | `src/logic.rs` | what the page works out, in Rust, for the terminal to work out the same: `logic.js` function by function |
-| `src/term.rs`, `term/draw.rs`, `term/line.rs`, `term/look.rs` | `--term`: what is selected and typed and what the keys do, how it is drawn, the command line, and the page's colours and name |
+| `src/term.rs`, `term/draw.rs`, `term/line.rs`, `term/look.rs`, `term/squares.rs` | `--term`: what is selected and typed and what the keys do, how it is drawn, the command line, the page's colours, and what is drawn in squares: the name, the graph behind it, the headings |
 | `assets/hero.js`, `app.css` | the name at the top, which jiggles under the pointer, and how the page looks |
 | `assets/press-start-2p.ttf`, `.LICENSE` | the font of the name and the headings, and the licence it is under, the SIL Open Font License |
 
@@ -548,8 +548,17 @@ by the same code, and works out what to show as the page does: `src/logic.rs` is
 started, named, told its arguments, stopped and found again here as it is there, in the same
 words, and what one started the other finds: the programs depend on neither.
 
-Keys act on what is selected, and the line at the foot says which, in the words of the page's
-buttons. A box that is typed in has the keys until Esc.
+It is drawn as near to the page as letters come. triq's name is in squares, two to a letter's
+height, in the shapes of the page's font and over the page's faint graph. A heading is in
+squares too where the window has 32 lines or more, and in letters in a lower one. What runs and
+the programs are cards with their family's colour at the edge, what starts is green and what
+stops is pink, and a window in front dims what is behind it.
+
+Keys act on what is selected, and the foot says which, in the words of the page's buttons: a
+button is drawn as it is on the page, and the foot says the key that presses it. The buttons at
+the top of the page have their keys before their words, in a window 117 letters wide or more;
+in a narrower one the foot says those too, on as many lines as it needs. A box that is typed in
+has the keys until Esc.
 
 | Key | Among the programs |
 | --- | --- |

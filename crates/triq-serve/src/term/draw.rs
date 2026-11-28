@@ -1,19 +1,30 @@
-//! How the terminal is drawn: the top with triq's name and what runs, the counts, the two it
-//! shows, and the foot with the keys for what is selected; the programs; and what is asked or
-//! shown in front of them. In the page's words and colours.
-use super::look::Look;
-use super::{Cursor, Dialog, PRINTED, Page, Term, Typing};
+//! How the terminal is drawn, in the page's words and colours, and as near to how the page
+//! looks as letters come: the top, with triq's name over a faint graph, what runs, and the
+//! page's buttons; the counts; the two it shows; what runs and the programs, as cards; what
+//! is asked or shown in front of them; and the foot. A button is drawn as it is on the page,
+//! and the foot says the key that presses it for what is selected.
+use super::look::{GO, Look, STOP, VEIL, mixed};
+use super::squares::{self, Squares};
+use super::{Cursor, Dialog, Finder, PRINTED, Page, Term, Typing};
 use crate::logic::{self, Started};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 
 /// A window narrower or lower than this has no room for it.
 const SMALLEST: (u16, u16) = (64, 18);
 /// From this many letters across, the programs of a family are two to a line.
 const WIDE: u16 = 100;
+/// From this many lines down there is room for the page's air: the headings are in squares
+/// then, as the name is, and the two it shows stand clear of the counts.
+const TALL: u16 = 32;
+/// How many lines the top has: triq's name, and a little over and under it.
+const TOP: u16 = 6;
+/// From this many letters across, the page's buttons are at the top, each with its key before
+/// its word. In a narrower window the foot says those keys.
+const BUTTONS: u16 = 117;
 
 pub(super) fn span(text: impl Into<String>, style: Style) -> Span<'static> {
     Span::styled(text.into(), style)
@@ -31,6 +42,34 @@ pub(super) fn spread(
     Line::from(left.into_iter().chain([between]).chain(right).collect::<Vec<_>>())
 }
 
+/// A button of the page: its word on its colour, in the colour of the words on it.
+pub(super) fn button(word: &str, (ground, ink): (Color, Color)) -> Span<'static> {
+    span(format!(" {word} "), Style::new().fg(ink).bg(ground).add_modifier(Modifier::BOLD))
+}
+
+/// As much of a line as there is room for, with … where there was more.
+pub(super) fn cut(text: &str, most: usize) -> String {
+    match text.chars().count() <= most {
+        true => text.to_owned(),
+        false => text.chars().take(most.saturating_sub(1)).chain(['…']).collect(),
+    }
+}
+
+/// Words folded onto as many lines as they need, none wider than that.
+fn folded(words: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in words.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
+}
+
 /// The keys for something, as the foot says them: each key, and in the page's word what it does.
 fn keys(look: &Look, all: &[(&str, String)]) -> Vec<Span<'static>> {
     let key = |(key, does): &(&str, String)| {
@@ -42,25 +81,58 @@ fn keys(look: &Look, all: &[(&str, String)]) -> Vec<Span<'static>> {
     all.iter().flat_map(key).collect()
 }
 
+/// A button that neither starts nor stops anything, on a ground of that colour.
+pub(super) fn plain(look: &Look, word: &str, on: Color) -> Span<'static> {
+    button(word, (look.out_of(on), look.text))
+}
+
+/// Something to press that is words alone, as the page's links are, on a ground of that colour.
+fn link(look: &Look, words: &str, on: Color) -> Span<'static> {
+    span(words.to_owned(), look.of(look.accent).bg(on).add_modifier(Modifier::UNDERLINED))
+}
+
+/// What finds among what is under a heading: the family that is shown, and the box for what is
+/// typed to find by, which says what it is for while it is empty.
+fn finder(look: &Look, finder: &Finder, typing: bool, of: &str) -> Vec<Span<'static>> {
+    let family = match finder.of.as_deref() {
+        None => "every family",
+        Some("") => "triq",
+        Some(family) => family,
+    };
+    let field = look.of(look.text).bg(look.out_of(look.bg));
+    let find = match (typing, finder.search.is_empty()) {
+        (true, _) => span(format!(" {:<16} ", format!("{}█", finder.search)), field.bg(look.lifted)),
+        (false, true) => span(format!(" {of:<16} "), field.fg(look.faint)),
+        (false, false) => span(format!(" {:<16} ", finder.search), field),
+    };
+    vec![span(format!(" {family} ▾ "), field), span("  ", Style::new()), find]
+}
+
 impl Term {
     pub fn draw(&self, frame: &mut Frame) {
         let (look, area) = (self.look(), frame.area());
-        frame.render_widget(Block::new().style(look.of(look.text)), area);
+        frame.render_widget(Block::new().style(look.of(look.text).bg(look.bg)), area);
         if area.width < SMALLEST.0 || area.height < SMALLEST.1 {
             let small = "This window is too small for triq serve: make it larger.";
             return frame.render_widget(Paragraph::new(small).wrap(Wrap { trim: true }), area);
         }
         self.wide.set(area.width >= WIDE);
+        self.tall.set(area.height >= TALL);
         let part = |y: u16, height: u16| Rect { x: area.x, y: area.y + y, width: area.width, height };
-        self.top(frame, &look, part(0, 3));
-        self.counts(frame, &look, part(3, 1));
-        self.tabs(frame, &look, part(4, 2));
-        let body = Rect { x: area.x + 1, y: area.y + 6, width: area.width - 2, height: area.height - 7 };
+        self.top(frame, &look, part(0, TOP));
+        self.counts(frame, &look, part(TOP, 1));
+        let tabs = TOP + 1 + u16::from(self.tall.get());
+        self.tabs(frame, &look, part(tabs, 2));
+        let foot = self.foot(&look, area.width);
+        let under = foot.len() as u16;
+        let height = area.height.saturating_sub(tabs + 2 + under);
+        let body = Rect { x: area.x + 1, y: area.y + tabs + 2, width: area.width - 2, height };
         match self.page {
             Page::Programs => self.programs_page(frame, &look, body),
             Page::Line => self.line_page(frame, &look, body),
         }
-        self.foot(frame, &look, part(area.height - 1, 1));
+        let strip = Style::new().bg(look.strip);
+        frame.render_widget(Paragraph::new(foot).style(strip), part(area.height - under, under));
         if let Some(expanded) = &self.expanded {
             self.expanded_window(frame, &look, area, expanded);
         }
@@ -69,35 +141,69 @@ impl Term {
         }
     }
 
-    /// triq's name, what runs, and how it is shown.
+    /// triq's name over the graph, what runs in a sentence, and the page's buttons.
     fn top(&self, frame: &mut Frame, look: &Look, area: Rect) {
         let ground = Style::new().bg(look.top);
         frame.render_widget(Block::new().style(ground), area);
-        frame.render_widget(Paragraph::new(look.mark()), Rect { x: area.x + 2, width: 25, ..area });
+        let mut squares = Squares::new(area.width as usize, area.height as usize * 2);
+        squares::graph(&mut squares, look);
+        squares::name(&mut squares, look, (2, 1));
+        frame.render_widget(Paragraph::new(squares.lines()), area);
+        // What is put over the graph has the ground under it to itself.
+        let mut put = |spans: Vec<Span<'static>>, x: u16, y: u16| {
+            let width = (spans.iter().map(Span::width).sum::<usize>() as u16).min(area.right().saturating_sub(x));
+            frame.render_widget(Paragraph::new(Line::from(spans)).style(ground), Rect { x, y, width, height: 1 });
+        };
         let runs = self.started.iter().filter(|one| one.ended.is_none()).count();
         let headline = match runs {
             0 => "Nothing is running".to_owned(),
             1 => "1 program is running".to_owned(),
             runs => format!("{runs} programs are running"),
         };
-        let said = vec![
-            Line::from(span("── ON THIS MACHINE", ground.fg(look.accent))),
-            Line::from(span(headline, ground.fg(look.text).add_modifier(Modifier::BOLD))),
-        ];
-        frame
-            .render_widget(Paragraph::new(said), Rect { x: area.x + 30, width: area.width.saturating_sub(30), ..area });
-        // How it is shown, with the one that is chosen raised, as the page has it.
+        let beside = area.x + squares::NAME.0 as u16 + 5;
+        let over = "── ON THIS MACHINE";
+        put(vec![span(over, look.of(look.accent))], beside, area.y + 2);
+        put(vec![span(headline, look.of(look.text).add_modifier(Modifier::BOLD))], beside, area.y + 3);
+        // How it is shown, with the one that is chosen raised over a line of the accent; and
+        // in a wide window the page's other buttons after it. Each has its key before its
+        // word while the key presses it: not while what is typed is typed into something.
         let choice = |name: &str| {
             let chosen = self.theme.eq_ignore_ascii_case(name);
-            let style = if chosen {
-                ground.fg(look.text).bg(look.raised).add_modifier(Modifier::BOLD)
-            } else {
-                ground.fg(look.faint)
+            let style = match chosen {
+                true => look.of(look.text).bg(look.lifted).add_modifier(Modifier::BOLD),
+                false => look.of(look.dim).bg(look.surface),
             };
-            span(format!(" {name} "), style)
+            (span(format!(" {name} "), style), chosen)
         };
-        let shown = Line::from(vec![choice("Dark"), choice("Light"), choice("Auto")]).right_aligned();
-        frame.render_widget(Paragraph::new(shown), Rect { x: area.x, y: area.y + 1, width: area.width - 2, height: 1 });
+        let in_front = self.dialog.is_some() || self.expanded.is_some();
+        let pressed = self.page == Page::Programs && self.typing.is_none() && !in_front;
+        let key = |key: &str| {
+            span(format!(" {} ", if pressed { key } else { " " }), look.of(look.accent).add_modifier(Modifier::BOLD))
+        };
+        let keyed = |by: &str, word: &str| {
+            let on = Style::new().bg(look.out_of(look.top)).add_modifier(Modifier::BOLD);
+            [key(by).patch_style(on), span(format!("{word} "), on.fg(look.text)), span(" ", Style::new())]
+        };
+        let wide = area.width >= BUTTONS;
+        let mut shown: Vec<Span<'static>> = wide.then(|| key("t")).into_iter().collect();
+        let mut under: Vec<Span<'static>> =
+            shown.iter().map(|before| span(" ".repeat(before.width()), Style::new())).collect();
+        for (choice, chosen) in ["Dark", "Light", "Auto"].map(choice) {
+            under.push(span(if chosen { "▔" } else { " " }.repeat(choice.width()), look.of(look.accent)));
+            shown.push(choice);
+        }
+        shown.push(span(" ", Style::new()));
+        if wide {
+            shown.extend(keyed(",", "Settings"));
+            shown.extend(keyed("S", "Stop all").into_iter().filter(|_| runs > 0));
+            shown.extend(keyed("q", "Quit"));
+        }
+        let all = shown.iter().map(Span::width).sum::<usize>() as u16;
+        let from = area.right().saturating_sub(all + 1);
+        if from >= beside + over.chars().count() as u16 + 3 {
+            put(under, from, area.y + 3);
+            put(shown, from, area.y + 2);
+        }
     }
 
     fn counts(&self, frame: &mut Frame, look: &Look, area: Rect) {
@@ -112,36 +218,43 @@ impl Term {
         let third = area.width / 3;
         for (at, (count, of)) in counted.into_iter().enumerate() {
             let said = vec![
-                span(format!("{count:02} "), ground.fg(look.text).add_modifier(Modifier::BOLD)),
-                span(of, ground.fg(look.dim)),
+                span(format!("{count:02} "), look.of(look.text).add_modifier(Modifier::BOLD)),
+                span(of, look.of(look.dim)),
             ];
             let place = Rect { x: area.x + third * at as u16, width: third, ..area };
-            frame.render_widget(Paragraph::new(Line::from(said).centered()), place);
+            frame.render_widget(Paragraph::new(Line::from(said).centered()), Rect { width: third - 1, ..place });
+            // A line between one and the next, as on the page, where they are not too near.
+            if at > 0 && third >= 28 {
+                frame.render_widget(Paragraph::new(span("│", look.of(look.line))), Rect { width: 1, ..place });
+            }
         }
     }
 
-    /// The two it shows, with the one that is shown raised.
+    /// The two it shows, with the one that is shown raised over a line of the accent.
     fn tabs(&self, frame: &mut Frame, look: &Look, area: Rect) {
         let tab = |page: Page, name: &str| {
-            let style = match self.page == page {
-                true => look.of(look.text).bg(look.raised).add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-                false => look.of(look.dim),
+            let shown = self.page == page;
+            let style = match shown {
+                true => look.of(look.text).bg(look.lifted).add_modifier(Modifier::BOLD),
+                false => look.of(look.dim).bg(look.surface),
             };
-            span(format!(" {name} "), style)
+            (span(format!(" {name} "), style), shown)
         };
-        let line = Line::from(vec![
-            span(" ", look.of(look.dim)),
-            tab(Page::Programs, "Programs"),
-            tab(Page::Line, "Command line"),
-        ]);
-        frame.render_widget(Paragraph::new(line), Rect { height: 1, ..area });
+        let tabs = [tab(Page::Programs, "Programs"), tab(Page::Line, "Command line")];
+        let under = tabs
+            .iter()
+            .map(|(tab, shown)| span(if *shown { "▔" } else { " " }.repeat(tab.width()), look.of(look.accent)));
+        let under = Line::from(under.collect::<Vec<_>>());
+        let tabs = Line::from(tabs.iter().map(|(tab, _)| tab.clone()).collect::<Vec<_>>());
+        frame.render_widget(Paragraph::new(vec![tabs, under]), Rect { x: area.x + 1, width: area.width - 1, ..area });
     }
 
-    /// The keys for what is selected, or what went wrong, said for a while.
-    fn foot(&self, frame: &mut Frame, look: &Look, area: Rect) {
+    /// The keys for what is selected, on as many lines as they need in a window that wide; or
+    /// what went wrong, said for a while.
+    fn foot(&self, look: &Look, width: u16) -> Vec<Line<'static>> {
         if let Some((problem, _)) = &self.saying {
             let said = span(format!(" {problem} "), Style::new().fg(look.bg).bg(look.bad).add_modifier(Modifier::BOLD));
-            return frame.render_widget(Paragraph::new(Line::from(said)), area);
+            return vec![Line::from(said)];
         }
         let said = |does: &str| does.to_owned();
         let all: Vec<(&str, String)> = match (&self.typing, self.page, &self.cursor) {
@@ -175,15 +288,35 @@ impl Term {
                 if self.started.iter().any(|one| one.ended.is_some()) {
                     all.push(("C", said("Clear what has ended")));
                 }
-                all.extend([("Tab", said("Command line")), ("t", said("Dark Light Auto")), (",", said("Settings"))]);
-                if self.started.iter().any(|one| one.ended.is_none()) {
-                    all.push(("S", said("Stop all")));
+                all.push(("Tab", said("Command line")));
+                // The keys of the page's buttons, where the window is too narrow for the buttons.
+                if width < BUTTONS {
+                    all.extend([("t", said("Dark Light Auto")), (",", said("Settings"))]);
+                    if self.started.iter().any(|one| one.ended.is_none()) {
+                        all.push(("S", said("Stop all")));
+                    }
+                    all.push(("q", said("Quit")));
                 }
-                all.push(("q", said("Quit")));
                 all
             }
         };
-        frame.render_widget(Paragraph::new(Line::from(keys(look, &all))), area);
+        // A key stays on the line of what it does.
+        let mut lines = vec![Line::default()];
+        for key in keys(look, &all).chunks(2) {
+            let wide: usize = key.iter().map(Span::width).sum();
+            if lines.last().is_some_and(|line| line.width() > 0 && line.width() + wide > width as usize) {
+                lines.push(Line::default());
+            }
+            lines.last_mut().expect("there is one at least").spans.extend(key.iter().cloned());
+        }
+        lines
+    }
+
+    /// What starts one that has ended again, in the page's words: as it was, or, if its name
+    /// was taken, under one that is free.
+    fn again(&self, one: &Started) -> String {
+        let unused = logic::clash(one).map(|taken| logic::free(&taken, &self.runtimes));
+        unused.map_or("Start again".to_owned(), |unused| format!("Start as {unused}"))
     }
 
     /// The keys for one that was started, as its buttons are on the page.
@@ -192,50 +325,39 @@ impl Term {
         let mut all = match (&one.ended, one.stopping) {
             (None, false) => vec![("s", said("Stop"))],
             (None, true) => vec![("s", said("End it now"))],
-            (Some(_), _) => {
-                let unused = logic::clash(one).map(|taken| logic::free(&taken, &self.runtimes));
-                let again = unused.map_or(said("Start again"), |unused| format!("Start as {unused}"));
-                vec![("r", again), ("a", said("With arguments")), ("c", said("Clear"))]
-            }
+            (Some(_), _) => vec![("r", self.again(one)), ("a", said("With arguments")), ("c", said("Clear"))],
         };
         let printed = if self.open.contains(&one.id) { "hide what it printed" } else { "what it printed" };
         all.extend([("e", said("expand")), ("o", said(printed))]);
         all
     }
 
-    /// The heading of a section, as the page has it: the words in the colour of their
-    /// letters, what is over them, and at the right what finds among what is under them.
-    fn heading(
+    /// The heading of a section, as the page has it: over it a line that says what it is of,
+    /// and its words in squares of their colour. Where the window is not tall enough for that,
+    /// or not wide enough, the words are in letters, with what they are of after them. At its
+    /// right is what goes with it: what finds among what is under it, or its buttons.
+    pub(super) fn heading(
         &self,
         look: &Look,
-        words: &str,
-        over: &str,
-        colour: Color,
-        finder: Option<(&super::Finder, bool)>,
+        (over, words): (&str, &str),
+        colours: [Color; 3],
+        right: Vec<Span<'static>>,
         width: usize,
-    ) -> Line<'static> {
-        let left = vec![
-            span(words, look.of(colour).add_modifier(Modifier::BOLD)),
-            span(format!("  ── {over}"), look.of(look.accent)),
-        ];
-        let Some((finder, typing)) = finder else { return spread(left, Vec::new(), width, look.of(look.dim)) };
-        let family = match finder.of.as_deref() {
-            None => "every family",
-            Some("") => "triq",
-            Some(family) => family,
+    ) -> Vec<Line<'static>> {
+        let over = span(format!("── {over}"), look.of(look.accent));
+        let beside: usize = right.iter().map(Span::width).sum();
+        let squares = squares::letters(words, [colours[0], colours[2]])
+            .filter(|squares| self.tall.get() && squares.wide() + beside + 2 <= width);
+        let Some(squares) = squares else {
+            // What they are of is left out, where there is not room for it.
+            let words = span(format!("{}  ", words.to_uppercase()), look.of(colours[0]).add_modifier(Modifier::BOLD));
+            let over = Some(over).filter(|over| words.width() + over.width() + beside + 2 <= width);
+            return vec![spread([words].into_iter().chain(over).collect(), right, width, Style::new())];
         };
-        let find = match (typing, finder.search.is_empty()) {
-            (true, _) => span(format!("{}█", finder.search), look.of(look.text).bg(look.raised)),
-            (false, true) => span("/", look.of(look.faint)),
-            (false, false) => span(finder.search.clone(), look.of(look.text)),
-        };
-        let right = vec![
-            span(format!("family: {family}   "), look.of(look.dim)),
-            span("find: ", look.of(look.dim)),
-            find,
-            span(" ", look.of(look.dim)),
-        ];
-        spread(left, right, width, look.of(look.dim))
+        // What goes with it is beside the foot of its words.
+        let mut lines = squares.lines();
+        let foot = lines.pop().map_or(Vec::new(), |foot| foot.spans);
+        [Line::from(over)].into_iter().chain(lines).chain([spread(foot, right, width, Style::new())]).collect()
     }
 
     /// Under a box for arguments: what the program says it takes, and the options it names
@@ -246,12 +368,16 @@ impl Term {
             None => lines.push(note("It is being asked what it takes.")),
             Some(None) => lines.push(note("This program does not say what it takes. It would if it answered --help.")),
             Some(Some(said)) => {
-                lines.extend(said.lines().map(|line| Line::from(span(format!("      {line}"), look.of(look.dim)))));
+                // In its own words, sunk in as what a program prints is.
+                let wide = said.lines().map(|line| line.chars().count()).max().unwrap_or(0);
+                let sunk = look.of(look.dim).bg(look.well);
+                let line =
+                    |line: &str| Line::from(vec![span("      ", Style::new()), span(format!(" {line:<wide$} "), sunk)]);
+                lines.extend(said.lines().map(line));
                 let offered = self.offered(program, typed);
                 if !offered.is_empty() {
-                    let options =
-                        offered.iter().map(|option| span(format!(" {option} "), look.of(look.text).bg(look.raised)));
-                    let options = options.flat_map(|option| [option, span(" ", look.of(look.dim))]);
+                    let options = offered.iter().map(|option| plain(look, option, look.bg));
+                    let options = options.flat_map(|option| [option, span(" ", Style::new())]);
                     lines.push(Line::from(
                         [span("      Tab  ", look.of(look.accent))].into_iter().chain(options).collect::<Vec<_>>(),
                     ));
@@ -260,59 +386,86 @@ impl Term {
         }
     }
 
-    /// One that was started: its name, what it was started with, how it stands, and the last
-    /// line it printed, or its last lines.
+    /// One that was started, as its card: its name and its buttons, what it was started with,
+    /// how it stands, and the last line it printed with, when they are asked for, its last lines.
     fn card(&self, look: &Look, one: &Started, selected: bool, width: usize, lines: &mut Vec<Line<'static>>) {
-        let ground = if selected { look.of(look.text).bg(look.raised) } else { look.of(look.text) };
-        let bar = || span("▌ ", ground.fg(look.family(&one.program)));
-        let line =
-            |rest: Vec<Span<'static>>| spread([bar()].into_iter().chain(rest).collect(), Vec::new(), width, ground);
-        let ended = one.ended.is_some();
-        let name = ground.fg(if ended { look.dim } else { look.text }).add_modifier(Modifier::BOLD);
-        let before = one.adopted.then(|| span("  from before", ground.fg(look.accent)));
-        lines.push(line([span(one.program.clone(), name)].into_iter().chain(before).collect()));
-        let told = match one.told.is_empty() {
-            true => "started with no arguments".to_owned(),
-            false => format!("started with {}", logic::line(&one.told)),
+        let on = if selected { look.lifted } else { look.surface };
+        let ground = look.of(look.text).bg(on);
+        let gap = || span(" ", ground);
+        // Each of its lines has its family's colour at its edge.
+        let line = |left: Vec<Span<'static>>, right: Vec<Span<'static>>| {
+            let edge = span("▌ ", ground.fg(look.family(&one.program)));
+            spread([edge].into_iter().chain(left).collect(), right.into_iter().chain([gap()]).collect(), width, ground)
         };
-        lines.push(line(vec![span(told, ground.fg(look.dim))]));
+        let ended = one.ended.is_some();
+        let name =
+            span(one.program.clone(), ground.fg(if ended { look.dim } else { look.text }).add_modifier(Modifier::BOLD));
+        let before = one.adopted.then(|| [gap(), span(" from before ", look.of(look.accent).bg(look.out_of(on)))]);
+        let buttons = match (ended, one.stopping) {
+            (false, false) => vec![button("Stop", STOP)],
+            (false, true) => vec![button("End it now", STOP)],
+            (true, _) => vec![
+                button(&self.again(one), GO),
+                gap(),
+                plain(look, "With arguments", on),
+                gap(),
+                plain(look, "Clear", on),
+            ],
+        };
+        lines.push(line([name].into_iter().chain(before.into_iter().flatten()).collect(), buttons));
+        let told = match one.told.is_empty() {
+            true => vec![span("started with no arguments", ground.fg(look.dim))],
+            false => vec![
+                span("started with ", ground.fg(look.dim)),
+                span(format!(" {} ", logic::line(&one.told)), look.of(look.text).bg(look.out_of(on))),
+            ],
+        };
+        lines.push(line(told, Vec::new()));
         let dot = match (one.failed, ended, one.stopping) {
-            (true, ..) => look.stop,
+            (true, ..) => STOP.0,
             (_, true, _) => look.faint,
             (_, _, true) => look.warn,
             _ => look.good,
         };
         let lasted = format!("{} {}", if ended { "after" } else { "for" }, logic::age(one.seconds));
         let stands = format!("{} · {lasted} · process {}", logic::doing(one), one.pid);
-        lines.push(line(vec![span("■ ", ground.fg(dot)), span(stands, ground.fg(look.ink))]));
+        lines.push(line(vec![span("■ ", ground.fg(dot)), span(stands, ground.fg(look.ink))], Vec::new()));
         // What one that failed printed is shown without asking: it says why.
-        if self.open.contains(&one.id) || one.failed {
+        let open = self.open.contains(&one.id);
+        let printed = if open { "hide what it printed" } else { "what it printed" };
+        let links = vec![link(look, "expand", on), gap(), gap(), link(look, printed, on)];
+        let room = width.saturating_sub(links.iter().map(Span::width).sum::<usize>() + 6);
+        let last = one.printed.last().map_or("it has printed nothing", String::as_str);
+        lines.push(line(vec![span(cut(last, room), ground.fg(look.faint))], links));
+        if open || one.failed {
+            let (room, sunk) = (width.saturating_sub(5), look.of(look.ink).bg(look.well));
             let from = one.printed.len().saturating_sub(PRINTED);
             let printed =
-                one.printed[from..].iter().map(|printed| line(vec![span(format!("│ {printed}"), ground.fg(look.ink))]));
-            lines.extend(printed);
+                one.printed[from..].iter().map(|printed| span(format!(" {:<room$} ", cut(printed, room)), sunk));
+            lines.extend(printed.map(|printed| line(vec![printed], Vec::new())));
             if one.printed.is_empty() {
-                lines.push(line(vec![span("│ It has printed nothing.", ground.fg(look.faint))]));
+                lines.push(line(
+                    vec![span(format!(" {:<room$} ", "It has printed nothing."), sunk.fg(look.faint))],
+                    Vec::new(),
+                ));
             }
-        } else {
-            let last = one.printed.last().map_or("it has printed nothing", String::as_str);
-            lines.push(line(vec![span(last.to_owned(), ground.fg(look.faint))]));
         }
         if self.typing == Some(Typing::Again(one.id)) {
             lines.push(Line::from(vec![
                 span("    ▸ ", look.of(look.prompt)),
-                span(format!("{}█", self.again), look.of(look.text).bg(look.raised)),
+                span(format!("{}█", self.again), look.of(look.text).bg(look.lifted)),
             ]));
             self.takes_lines(look, &one.program, &self.again, lines);
         }
         lines.push(Line::default());
     }
 
-    /// A program that can be started, on its part of a line: its name, how many of it run,
-    /// and what Enter does.
+    /// A program that can be started, as its card: one line with its family's colour at its
+    /// edge, its name, how many of it run, and what starts it.
     fn item(&self, look: &Look, program: &str, width: usize) -> Vec<Span<'static>> {
         let selected = self.typing.is_none() && self.cursor == Some(Cursor::Program(program.to_owned()));
-        let ground = if selected { look.of(look.text).bg(look.raised) } else { look.of(look.text) };
+        let on = if selected { look.lifted } else { look.surface };
+        let ground = look.of(look.text).bg(on);
         let runs = logic::running(&self.started, program).len();
         let name = match logic::family(program) {
             "" => program,
@@ -322,10 +475,12 @@ impl Term {
             span("▌ ", ground.fg(look.family(program))),
             span(name.to_owned(), ground.add_modifier(Modifier::BOLD)),
         ];
-        let badge = (runs > 0).then(|| span(format!("{runs} running  "), ground.fg(look.good)));
-        let go =
-            span(if runs > 0 { "Start another " } else { "Start " }, ground.fg(look.good).add_modifier(Modifier::BOLD));
-        spread(left, badge.into_iter().chain([go]).collect(), width, ground).spans
+        let badge = (runs > 0)
+            .then(|| [span(format!(" {runs} running "), look.of(look.good).bg(look.good_well)), span("  ", ground)]);
+        let arguments = link(look, if self.boxes.contains(program) { "no arguments" } else { "arguments" }, on);
+        let go = button(if runs > 0 { "Start another" } else { "Start" }, GO);
+        let right = badge.into_iter().flatten().chain([arguments, span("  ", ground), go, span(" ", ground)]);
+        spread(left, right.collect(), width, ground).spans
     }
 
     /// What is under a program's line: what the next of it is started with, or its box.
@@ -336,17 +491,18 @@ impl Term {
             if !proposed.is_empty() {
                 let next = vec![
                     span(format!("    {name}: the next is started with "), look.of(look.faint)),
-                    span(format!(" {proposed} "), look.of(look.text).bg(look.raised)),
+                    span(format!(" {proposed} "), look.of(look.text).bg(look.out_of(look.bg))),
                 ];
                 lines.push(Line::from(next));
             }
             return;
         }
         let (typed, typing) = (self.typed(program), self.typing == Some(Typing::Told(program.to_owned())));
+        let field = look.of(look.text).bg(look.out_of(look.bg));
         let written = match (typing, typed.is_empty()) {
-            (true, _) => span(format!("{typed}█"), look.of(look.text).bg(look.raised)),
-            (false, true) => span("what would be typed after its name in a terminal", look.of(look.faint)),
-            (false, false) => span(typed.clone(), look.of(look.text)),
+            (true, _) => span(format!(" {typed}█ "), field.bg(look.lifted)),
+            (false, true) => span(" what would be typed after its name in a terminal ", field.fg(look.faint)),
+            (false, false) => span(format!(" {typed} "), field),
         };
         lines.push(Line::from(vec![span(format!("    {name} ▸ "), look.of(look.prompt)), written]));
         let before = logic::earlier(&self.started, program);
@@ -366,15 +522,20 @@ impl Term {
         // Where what is selected is, among the lines.
         let mut at = (0, 0);
         let finding = |typing: Typing| self.typing == Some(typing);
-        let running = (!self.started.is_empty()).then_some((&self.running, finding(Typing::FindRunning)));
-        lines.push(self.heading(look, "RUNNING", "STARTED HERE", look.green[0], running, width));
-        let note = |words: &str| Line::from(span(words.to_owned(), look.of(look.dim)));
-        if self.started.is_empty() {
-            lines.push(note("Nothing was started yet. Pick a program below, or type its name on the command line: it runs as it would from a terminal."));
-        } else if self.shown().is_empty() {
-            lines.push(note("Nothing that was started is like that."));
-        }
+        let running = match self.started.is_empty() {
+            true => Vec::new(),
+            false => finder(look, &self.running, finding(Typing::FindRunning), "find what runs"),
+        };
+        lines.extend(self.heading(look, ("STARTED HERE", "RUNNING"), look.green, running, width));
         lines.push(Line::default());
+        let note = |words: &str| folded(words, width).into_iter().map(|line| Line::from(span(line, look.of(look.dim))));
+        if self.started.is_empty() {
+            lines.extend(note("Nothing was started yet. Pick a program below, or type its name on the command line: it runs as it would from a terminal."));
+            lines.push(Line::default());
+        } else if self.shown().is_empty() {
+            lines.extend(note("Nothing that was started is like that."));
+            lines.push(Line::default());
+        }
         for one in self.shown() {
             let selected = self.cursor == Some(Cursor::Started(one.id));
             let from = lines.len();
@@ -385,37 +546,38 @@ impl Term {
         }
         let elsewhere = logic::others(&self.runtimes);
         if !elsewhere.is_empty() {
-            lines.push(note("Started elsewhere, and running:"));
+            lines.extend(note("Started elsewhere, and running:"));
         }
         for home in &elsewhere {
             let selected = self.cursor == Some(Cursor::Other(home.runtime.clone()));
-            let ground = if selected { look.of(look.text).bg(look.raised) } else { look.of(look.text) };
+            let ground = look.of(look.text).bg(if selected { look.lifted } else { look.surface });
             let nodes = format!("  {} {}", home.nodes, if home.nodes == 1 { "node" } else { "nodes" });
             let left = vec![
-                span("  ● ", ground.fg(look.faint)),
+                span("▌ ", ground.fg(look.faint)),
                 span(home.runtime.clone(), ground.add_modifier(Modifier::BOLD)),
                 span(nodes, ground.fg(look.dim)),
+            ];
+            let right = vec![
+                span(format!("process {}  ", home.pid), ground.fg(look.faint)),
+                button("Shut down", (look.bad_well, look.bad)),
+                span(" ", ground),
             ];
             if selected {
                 at = (lines.len(), lines.len() + 1);
             }
-            lines.push(spread(
-                left,
-                vec![span(format!("process {} ", home.pid), ground.fg(look.faint))],
-                width,
-                ground,
-            ));
+            lines.push(spread(left, right, width, ground));
         }
         if !elsewhere.is_empty() {
             lines.push(Line::default());
         }
-        let programs = Some((&self.programs, finding(Typing::FindPrograms)));
-        lines.push(self.heading(look, "START A PROGRAM", "AS FROM A TERMINAL", look.yellow[0], programs, width));
+        let programs = finder(look, &self.programs, finding(Typing::FindPrograms), "find a program");
+        lines.extend(self.heading(look, ("AS FROM A TERMINAL", "START A PROGRAM"), look.yellow, programs, width));
+        lines.push(Line::default());
         let listed = self.listed();
         if self.found.is_empty() {
-            lines.push(note("No program of triq was found. They are looked for beside the triq tool, in the folders registered with triq register <folder>, and on the PATH."));
+            lines.extend(note("No program of triq was found. They are looked for beside the triq tool, in the folders registered with triq register <folder>, and on the PATH."));
         } else if listed.is_empty() {
-            lines.push(note("No program has that in its name."));
+            lines.extend(note("No program has that in its name."));
         }
         let columns = if self.wide.get() { 2 } else { 1 };
         let each = (width - (columns - 1) * 2) / columns;
@@ -426,10 +588,14 @@ impl Term {
                 span("■ ", look.of(colour)),
                 span(name, look.of(colour).add_modifier(Modifier::BOLD)),
             ]));
-            for row in family.programs.chunks(columns) {
+            for (down, row) in family.programs.chunks(columns).enumerate() {
+                // A card stands clear of the one over it.
+                if down > 0 {
+                    lines.push(Line::default());
+                }
                 let from = lines.len();
                 let cells = row.iter().map(|program| self.item(look, program, each));
-                let gap = [span("  ", look.of(look.dim))];
+                let gap = [span("  ", Style::new())];
                 lines.push(Line::from(cells.flat_map(|cell| cell.into_iter().chain(gap.clone())).collect::<Vec<_>>()));
                 row.iter().for_each(|program| self.under(look, program, &mut lines));
                 if row.iter().any(|program| self.cursor == Some(Cursor::Program(program.clone()))) {
@@ -441,7 +607,7 @@ impl Term {
         // What is selected is kept in sight, with the heading over it where that is near.
         let (height, mut scroll) = (area.height as usize, self.scroll.get());
         if at.0 < scroll + 1 {
-            scroll = at.0.saturating_sub(3);
+            scroll = at.0.saturating_sub(if self.tall.get() { 6 } else { 3 });
         } else if at.1 > scroll + height {
             scroll = at.1 - height;
         }
@@ -450,15 +616,28 @@ impl Term {
     }
 
     /// A window in front of everything, in the middle: so wide and so high, or as much of
-    /// that as there is room for.
+    /// that as there is room for. What is behind it is dimmed, as the page is.
     fn window(frame: &mut Frame, look: &Look, area: Rect, width: u16, height: u16) -> Rect {
+        let veiled = |colour: Color| mixed(VEIL.0, colour, VEIL.1);
+        for position in area.positions() {
+            let cell = &mut frame.buffer_mut()[position];
+            (cell.fg, cell.bg) = (veiled(cell.fg), veiled(cell.bg));
+        }
         let (width, height) = (width.min(area.width - 4), height.min(area.height - 2));
         let window =
             Rect { x: area.x + (area.width - width) / 2, y: area.y + (area.height - height) / 2, width, height };
         frame.render_widget(Clear, window);
-        let edge = Block::new().borders(Borders::ALL).border_style(look.of(look.faint)).style(look.of(look.text));
-        frame.render_widget(edge, window);
-        Rect { x: window.x + 2, y: window.y + 1, width: window.width - 4, height: window.height - 2 }
+        let edge = Block::bordered().border_type(BorderType::Rounded).border_style(look.of(look.edge));
+        frame.render_widget(edge.style(look.of(look.text).bg(look.surface)), window);
+        Rect { x: window.x + 3, y: window.y + 1, width: window.width - 6, height: window.height - 2 }
+    }
+
+    /// A window in front that is as high as what it says, which is given for how wide the
+    /// window is inside.
+    fn says(frame: &mut Frame, look: &Look, area: Rect, width: u16, says: impl FnOnce(usize) -> Vec<Line<'static>>) {
+        let lines = says(width.min(area.width - 4) as usize - 6);
+        let inside = Self::window(frame, look, area, width, lines.len() as u16 + 2);
+        frame.render_widget(Paragraph::new(lines), inside);
     }
 
     /// What a program printed, as large as the window: its name, how it stands, its last
@@ -467,24 +646,25 @@ impl Term {
         let Some(one) = self.one(expanded.id) else { return };
         let inside = Self::window(frame, look, area, area.width, area.height);
         let width = inside.width as usize;
-        let over = spread(
-            vec![span("── WHAT IT PRINTED", look.of(look.accent))],
-            keys(look, &[("↑↓", "scroll".to_owned()), ("End", "its end".to_owned()), ("Esc", "Collapse".to_owned())]),
-            width,
-            look.of(look.dim),
-        );
+        let scrolls = keys(look, &[("↑↓", "scroll".to_owned()), ("End", "its end".to_owned()), ("Esc", String::new())]);
+        let right = scrolls.into_iter().chain([plain(look, "Collapse", look.surface)]).collect();
+        let mut head = self.heading(look, ("WHAT IT PRINTED", &one.program), look.green, right, width);
         let told = if one.told.is_empty() { "no arguments".to_owned() } else { logic::line(&one.told) };
         let lasted = format!("{} {}", if one.ended.is_some() { "after" } else { "for" }, logic::age(one.seconds));
         let stands = format!("{} · {lasted} · process {} · started with {told}", logic::doing(&one), one.pid);
-        let head = vec![
-            over,
-            Line::from(span(one.program.to_uppercase(), look.of(look.green[0]).add_modifier(Modifier::BOLD))),
-            Line::from(span(stands, look.of(look.ink))),
-            Line::default(),
-        ];
-        frame.render_widget(Paragraph::new(head), Rect { height: 4, ..inside });
-        // Its last lines, or those before them that it was scrolled back to.
-        let room = inside.height.saturating_sub(6) as usize;
+        let dot = match (one.failed, one.ended.is_some(), one.stopping) {
+            (true, ..) => STOP.0,
+            (_, true, _) => look.faint,
+            (_, _, true) => look.warn,
+            _ => look.good,
+        };
+        head.extend([Line::default(), Line::from(vec![span("■ ", look.of(dot)), span(stands, look.of(look.ink))])]);
+        let over = head.len() as u16 + 1;
+        frame.render_widget(Paragraph::new(head), Rect { height: over.min(inside.height), ..inside });
+        // Its last lines, or those before them that it was scrolled back to, sunk in.
+        let sunk = Rect { y: inside.y + over, height: inside.height.saturating_sub(over + 2), ..inside };
+        frame.render_widget(Block::new().style(Style::new().bg(look.well)), sunk);
+        let room = sunk.height as usize;
         let to = expanded.printed.len().saturating_sub(expanded.back).max(room.min(expanded.printed.len()));
         let text: Vec<Line> = expanded.printed[to.saturating_sub(room)..to]
             .iter()
@@ -495,7 +675,7 @@ impl Term {
         } else {
             text
         };
-        frame.render_widget(Paragraph::new(text), Rect { y: inside.y + 4, height: room as u16, ..inside });
+        frame.render_widget(Paragraph::new(text), Rect { x: sunk.x + 1, width: sunk.width - 2, ..sunk });
         let all = format!("Its last lines. All of it is in {}", one.log.unwrap_or_default());
         let foot = Rect { y: inside.y + inside.height - 1, height: 1, ..inside };
         frame.render_widget(Paragraph::new(Line::from(span(all, look.of(look.faint)))), foot);
@@ -530,73 +710,79 @@ impl Term {
             Dialog::Quit(chosen) | Dialog::Shut(_, chosen) | Dialog::StopAll(chosen) => *chosen,
             Dialog::Settings(_) => 0,
         };
-        let inside = Self::window(frame, look, area, 76, 13);
+        // The answer that stops something is pink, as what stops is; the one that is chosen
+        // is the one in full colour.
+        let stops = !matches!(dialog, Dialog::Quit(_)) || runs > 0;
         let answer = |(at, answer): (usize, String)| {
-            let style = if at == chosen {
-                Style::new().fg(look.bg).bg(look.accent).add_modifier(Modifier::BOLD)
-            } else {
-                look.of(look.text).bg(look.raised)
+            let colours = match (at == chosen, at == 0 && stops) {
+                (true, true) => STOP,
+                (true, false) => (look.accent, look.bg),
+                (false, true) => (look.out_of(look.surface), STOP.0),
+                (false, false) => (look.out_of(look.surface), look.dim),
             };
-            [span(format!(" {answer} "), style), span("  ", look.of(look.dim))]
+            [button(&answer, colours), span("  ", Style::new())]
         };
-        let lines = vec![
-            Line::from(span(format!("── {over}"), look.of(look.accent))),
-            Line::from(span(words, look.of(look.pink[0]).add_modifier(Modifier::BOLD))),
-            Line::default(),
-            Line::from(span(about, look.of(look.dim))),
-            Line::default(),
-            Line::from(self.answers(dialog).into_iter().enumerate().flat_map(answer).collect::<Vec<_>>()),
-            Line::default(),
-            Line::from(keys(
-                look,
-                &[("←→", "choose".to_owned()), ("Enter", "do it".to_owned()), ("Esc", "Stay".to_owned())],
-            )),
-        ];
-        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inside);
+        Self::says(frame, look, area, 78, |width| {
+            let mut lines = self.heading(look, (over, words), look.pink, Vec::new(), width);
+            lines.push(Line::default());
+            lines.extend(folded(&about, width).into_iter().map(|line| Line::from(span(line, look.of(look.dim)))));
+            lines.extend([
+                Line::default(),
+                Line::from(self.answers(dialog).into_iter().enumerate().flat_map(answer).collect::<Vec<_>>()),
+                Line::default(),
+                Line::from(keys(
+                    look,
+                    &[("←→", "choose".to_owned()), ("Enter", "do it".to_owned()), ("Esc", "Stay".to_owned())],
+                )),
+            ]);
+            lines
+        });
     }
 
     /// The settings: where programs are looked for, and where what was started is kept.
     fn settings_window(&self, frame: &mut Frame, look: &Look, area: Rect, selected: usize) {
-        let inside = Self::window(frame, look, area, 96, 26);
-        let width = inside.width as usize;
         let title = |words: &str| Line::from(span(words.to_owned(), look.of(look.accent).add_modifier(Modifier::BOLD)));
-        let note = |words: String| Line::from(span(words, look.of(look.dim)));
+        let set_apart = look.of(look.text).bg(look.out_of(look.surface));
         let field = |typing: Typing, key: &'static str, does: &str| {
             let written = match self.typing == Some(typing) {
-                true => span(format!(" {}█", self.field), look.of(look.text).bg(look.raised)),
-                false => span("", look.of(look.dim)),
+                true => span(format!(" {}█ ", self.field), look.of(look.text).bg(look.lifted)),
+                false => span("", Style::new()),
             };
             Line::from(keys(look, &[(key, does.to_owned())]).into_iter().chain([written]).collect::<Vec<_>>())
         };
-        let mut lines = vec![
-            spread(vec![span("── ON THIS MACHINE", look.of(look.accent))], keys(look, &[("Esc", "Close".to_owned())]), width, look.of(look.dim)),
-            Line::from(span("SETTINGS", look.of(look.pink[0]).add_modifier(Modifier::BOLD))),
-            Line::default(),
-            title("WHERE PROGRAMS ARE LOOKED FOR"),
-            note("Beside the triq tool, on the PATH, and in the folders registered here. A folder to register is one that holds programs called triq-…, such as the target/release of a project.".to_owned()),
-        ];
-        for (at, folder) in self.folders.folders.iter().enumerate() {
-            let chosen = at == selected && self.typing.is_none();
-            let ground = if chosen { look.of(look.text).bg(look.raised) } else { look.of(look.text) };
-            let unregister = if chosen { keys(look, &[("u", "Unregister".to_owned())]) } else { Vec::new() };
-            lines.push(spread(vec![span(format!("  ▌ {folder}"), ground)], unregister, width, ground));
-        }
-        if self.folders.folders.is_empty() {
-            lines.push(Line::from(span("  No folder is registered.", look.of(look.faint))));
-        }
-        lines.push(field(Typing::Folder, "r", "Register a folder, such as ~/robot/target/release"));
-        if !self.folders.file.is_empty() {
-            lines.push(Line::from(span(format!("They are listed in {}.", self.folders.file), look.of(look.faint))));
-        }
-        lines.extend([
-            Line::default(),
-            title("WHERE WHAT WAS STARTED IS KEPT"),
-            note("Of each program that is started there is a small file that says what it is, and beside it the file the program prints into. A program that is left running is found again by them.".to_owned()),
-            Line::from(span(format!("  ▌ {}", self.kept), look.of(look.text))),
-            field(Typing::Records, "k", "Keep them here: a folder, by its whole path"),
-            Line::default(),
-            Line::from(span(self.noted.clone(), look.of(look.warn))),
-        ]);
-        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inside);
+        Self::says(frame, look, area, 96, |width| {
+            let note = |words: &str, colour: Color| {
+                folded(words, width).into_iter().map(move |line| Line::from(span(line, look.of(colour))))
+            };
+            let close = keys(look, &[("Esc", String::new())]).into_iter().chain([plain(look, "Close", look.surface)]);
+            let mut lines = self.heading(look, ("ON THIS MACHINE", "SETTINGS"), look.pink, close.collect(), width);
+            lines.extend([Line::default(), title("WHERE PROGRAMS ARE LOOKED FOR")]);
+            lines.extend(note("Beside the triq tool, on the PATH, and in the folders registered here. A folder to register is one that holds programs called triq-…, such as the target/release of a project.", look.dim));
+            for (at, folder) in self.folders.folders.iter().enumerate() {
+                let chosen = at == selected && self.typing.is_none();
+                let ground = if chosen { look.of(look.text).bg(look.lifted) } else { set_apart };
+                let unregister = if chosen { keys(look, &[("u", "Unregister".to_owned())]) } else { Vec::new() };
+                lines.push(spread(vec![span(format!(" {folder} "), ground)], unregister, width, Style::new()));
+            }
+            if self.folders.folders.is_empty() {
+                lines.push(Line::from(span("No folder is registered.", look.of(look.faint))));
+            }
+            lines.push(field(Typing::Folder, "r", "Register a folder, such as ~/robot/target/release"));
+            if !self.folders.file.is_empty() {
+                lines.extend(note(&format!("They are listed in {}.", self.folders.file), look.faint));
+            }
+            lines.extend([Line::default(), title("WHERE WHAT WAS STARTED IS KEPT")]);
+            lines.extend(note("Of each program that is started there is a small file that says what it is, and beside it the file the program prints into. A program that is left running is found again by them.", look.dim));
+            lines.extend([
+                Line::from(span(format!(" {} ", self.kept), set_apart)),
+                field(Typing::Records, "k", "Keep them here: a folder, by its whole path"),
+            ]);
+            // What came of the last thing that was asked for here.
+            if !self.noted.is_empty() {
+                lines.push(Line::default());
+                lines.extend(note(&self.noted, look.warn));
+            }
+            lines
+        });
     }
 }
