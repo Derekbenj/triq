@@ -2,6 +2,17 @@
 
 ## Not yet released
 
+- **A service that a program was removing as it ended no longer stands in the way.** iceoryx2
+  removes a service in steps, when the last program lets go of it. A program that ended between
+  two of them, killed in that instant or ended while a thread of it was still letting go, left
+  a service that could be neither opened nor made again. A runtime of that name then failed to
+  start, with `IsMarkedForDestruction` or `HangsInCreation`; and when it was `_triq/changes`,
+  on which every runtime says that it changed, every runtime on the machine did, until the
+  files were deleted by hand. Wherever triq opens a service or makes one, it now gets past
+  that: it asks iceoryx2 to take the program out of the service, which removes the service if
+  no program holds it and leaves it as it is if one does, and makes it anew. It costs the
+  second that iceoryx2 waits before it refuses, once. A service that a program was *making* as
+  it ended is not got past.
 - **A rate is counted over the last three seconds.** The tool, `triq-serve` and the workbench
   counted a rate from one look at the machine to the next, half a second or a second on, so a
   port that sends once a second read 1 and 0 in turn. They keep a `triq::Rates` now, which is

@@ -372,6 +372,16 @@ program does not end that way, so a program that looked at other runtimes
 calls `triq::release()` before `main` returns. Then it leaves nothing of
 itself on the machine for the next program to clear away.
 
+A program that is killed lets go of nothing, and the next program that starts clears away
+what it held: iceoryx2 does that. One thing iceoryx2 does not clear away is a service that a
+program was in the middle of removing as it ended. It removes a service in steps, when the
+last program lets go of it, and one that was left between two of them can be neither opened
+nor made again, by anyone. triq gets past that wherever it opens a service or makes one: the
+service is removed and made anew, a second later than it would have been, which is how long
+iceoryx2 waits for whoever may still be at it. So a runtime whose name was left that way
+starts a second late, once; and so does the first to start when it was the service on which
+every runtime says that it changed.
+
 The `triq` command-line tool does the same from a terminal. Install it with
 `cargo install triq`; on macOS, add `--locked --git https://github.com/Derekbenj/triq`,
 which builds it on the fork. Its commands:
@@ -1339,11 +1349,11 @@ of a message.
 
 | File | Lines | What it holds |
 | --- | ---: | --- |
-| `message.rs` | 220 | message types, headers, the stamp on every sample |
+| `message.rs` | 224 | message types, headers, the stamp on every sample |
 | `fields.rs` | 132 | the numbers a message lists, and reading one from bytes |
 | `port.rs`, `port/output.rs`, `port/input.rs` | 754 | `Output`, `Input`, `Sample`, `Loan`, port declarations |
 | `node.rs` | 328 | the `Node` trait, `Trigger`, `Placement` |
-| `executor.rs` | 230 | the thread that waits for work, or polls for it, and runs nodes |
+| `executor.rs` | 231 | the thread that waits for work, or polls for it, and runs nodes |
 | `executor/workers.rs` | 57 | the optional dispatcher behind shared pools |
 | `runtime.rs` | 761 | `Runtime`: its pools, spawn, factories, connect, settings, inventory |
 | `runtime/local.rs` | 176 | factories whose nodes the application runs |
@@ -1351,9 +1361,10 @@ of a message.
 | `control.rs`, `remote.rs` | 548 | requests between programs, discovery, change announcements |
 | `inventory.rs`, `error.rs`, `raw.rs`, `lib.rs` | 457 | report types, what a change makes of settings, the error type, iceoryx2 type names |
 | `rates.rs` | 129 | how fast samples pass through each port, from the reports of the machine of late |
+| `unfinished.rs` | 71 | getting past a service that a program was removing as it ended |
 | `programs.rs` | 124 | the programs of triq on the machine, and the folders registered to hold them |
 
-About 4,050 lines including comments, plus the derive macros (108) and the command-line tool (341).
+About 4,130 lines including comments, plus the derive macros (108) and the command-line tool (341).
 Tests are in `crates/triq/tests`, one file per subject.
 
 ## Measurements
@@ -1417,6 +1428,10 @@ cargo run --release -p triq-bench -- mesh --groups 3 --threads 10 --seconds 60 [
 - Anything across the network.
 - Linux and Windows: see [Platforms](#platforms).
 - Requests are served one at a time, so a slow `Node::new` delays other requests to that runtime.
+- A program that is killed in the instant it *makes* a service leaves an empty file that stands
+  in the way of that service: a runtime that needs it fails with `HangsInCreation`, until the
+  empty file is deleted from `/tmp/iceoryx2/services`. (One killed while it removes a service is
+  got past: see "From another program".)
 
 ## Build and test
 
