@@ -32,8 +32,8 @@ const REFRESH: Duration = Duration::from_millis(100);
 /// there is: with fifty outputs running, as long as there is between two readings.
 const LOOKED_OVER: Duration = Duration::from_secs(2);
 /// How often the rates beside the pins are worked out again. Changing ten
-/// times a second they would be hard to read, and counted over so short a
-/// time they would be rough.
+/// times a second they would be hard to read. They are counted over the
+/// last few seconds: see [`triq::Rates`].
 const RATES: Duration = Duration::from_millis(500);
 
 /// Something the user asked for. Each becomes one request to the runtime that owns the node.
@@ -132,8 +132,8 @@ impl Feed {
         let watching = thread::Builder::new().name("workbench-watch".into()).spawn({
             let (shared, redraw) = (shared.clone(), redraw.clone());
             move || {
-                // The reading the pins' rates are measured from, and when it was made.
-                let mut rated = (Instant::now(), Arc::new(Vec::new()));
+                // When the pins' rates were last worked out, and what works them out.
+                let mut rated = (Instant::now(), triq::Rates::default());
                 // When history last took a reading, and when the next regular one is due.
                 let (mut recorded, mut due) = (None::<Instant>, Instant::now());
                 // The runtimes that are there, when the machine was last looked over for them,
@@ -160,8 +160,8 @@ impl Feed {
                             recorded = Some(Instant::now());
                         }
                         if rated.0.elapsed() >= RATES {
-                            *shared.rates.lock().unwrap() = Arc::new(triq::rates(&rated.1, &found));
-                            rated = (Instant::now(), found.clone());
+                            *shared.rates.lock().unwrap() = Arc::new(rated.1.take(&found));
+                            rated.0 = Instant::now();
                         }
                         *shared.inventories.lock().unwrap() = found;
                         shared.shown.store(seen_to, Ordering::Release);

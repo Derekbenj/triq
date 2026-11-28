@@ -177,7 +177,7 @@ fn tidying_puts_every_card_right_of_what_feeds_it() -> triq::Result {
 #[test]
 fn a_chart_times_a_rate_by_when_the_samples_were_sent() -> triq::Result {
     // 29 samples between two readings half a second apart. Their send times say sixty a
-    // second; the time between the readings would say 58. `triq::rates` goes by the first,
+    // second; the time between the readings would say 58. `triq::Rates` goes by the first,
     // and so do the points a chart draws.
     let scene = Scene::new()?;
     scene.imu.pose.send(Pose::default())?;

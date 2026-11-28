@@ -1,10 +1,10 @@
-//! How fast samples pass through every port, worked out from two reports of the machine.
+//! How fast samples pass through every port, worked out from reports of the machine.
 #[path = "support/helpers.rs"]
 mod helpers;
 use helpers::*;
 use std::time::Duration;
 use triq::prelude::*;
-use triq::{Inventory, Reading, rates, seconds_between};
+use triq::{Inventory, Rates, Reading, seconds_between};
 
 #[derive(Ports)]
 struct Sensor {
@@ -74,15 +74,38 @@ fn later(before: &[Inventory], mut after: Vec<Inventory>, elapsed: [Duration; 2]
     after
 }
 
+/// The machine as it would be reported so long after `base` was: every counter of samples at
+/// `count`, and the newest of them sent so long after. Both times are in nanoseconds.
+fn report(base: &[Inventory], after: u64, count: u64, sent: u64) -> Vec<Inventory> {
+    let mut machine = base.to_vec();
+    for inventory in &mut machine {
+        let began = inventory.taken_ns;
+        inventory.taken_ns = began + after;
+        for node in &mut inventory.nodes {
+            for source in node.inputs.iter_mut().flat_map(|input| &mut input.sources) {
+                (source.received, source.sent_ns) = (count, began + sent);
+            }
+            for output in &mut node.outputs {
+                (output.sent, output.sent_ns) = (count, began + sent);
+            }
+        }
+    }
+    machine
+}
+
+const SECOND: u64 = 1_000_000_000;
+
 #[test]
-fn two_reports_of_the_machine_say_how_fast_samples_pass_through_every_port() -> triq::Result {
+fn reports_of_the_machine_say_how_fast_samples_pass_through_every_port() -> triq::Result {
     let scene = Scene::new()?;
     let (robot, desk) = (scene.robot.name(), scene.desk.name());
     let (sent, shown) = (format!("{robot}/imu/pose"), format!("{desk}/viewer/pose"));
     // A node with nothing connected to it, and nothing to send.
     let _idle: Filter = scene.robot.attach("idle")?;
     let before = scene.machine();
-    assert!(rates(&before, &before).is_empty(), "one reading gives no rate");
+    let mut rates = Rates::default();
+    assert!(rates.take(&before).is_empty(), "one report gives no rate");
+    assert!(rates.take(&before).is_empty(), "and nor does the same report again");
 
     scene.send(30)?;
     // Every runtime says when it read its own counters, and no two read them
@@ -90,24 +113,25 @@ fn two_reports_of_the_machine_say_how_fast_samples_pass_through_every_port() -> 
     // second between its readings and the robot half a second.
     let quarter = Duration::from_millis(250);
     let after = later(&before, scene.machine(), [quarter, 2 * quarter]);
-    let found = rates(&before, &after);
+    let found = rates.take(&after);
     assert_eq!((found[&sent], found[&shown]), (60.0, 120.0));
     // Every port has a rate, whether or not anything passes through it.
     assert_eq!((found[&format!("{robot}/idle/raw")], found[&format!("{robot}/idle/smooth")]), (0.0, 0.0));
     assert_eq!(found[&format!("{desk}/viewer/image")], 0.0, "an input that nothing is connected to reads zero");
 
-    // A port that was not there the first time has no rate yet.
-    let late: Sensor = scene.robot.attach("late")?;
+    // A port that was not there before has no rate yet. It has one with the report after.
+    let (late, from_late): (Sensor, String) = (scene.robot.attach("late")?, format!("{robot}/late/pose"));
     late.pose.send(Pose::default())?;
     let newer = later(&after, scene.machine(), [quarter; 2]);
-    let found = rates(&after, &newer);
-    assert!(!found.contains_key(&format!("{robot}/late/pose")));
-    assert_eq!(found[&sent], 0.0, "and one that has gone quiet reads zero");
+    assert!(!rates.take(&newer).contains_key(&from_late));
+    late.pose.send(Pose::default())?;
+    let newest = later(&newer, scene.machine(), [quarter; 2]);
+    assert_eq!(rates.take(&newest)[&from_late], 4.0);
 
     // A program that started again counts from nothing: its old readings say nothing about its new ones.
-    let mut restarted = newer.clone();
+    let mut restarted = newest.clone();
     restarted.iter_mut().for_each(|inventory| inventory.pid += 1);
-    assert!(rates(&after, &later(&after, restarted, [quarter; 2])).is_empty());
+    assert!(rates.take(&later(&newest, restarted, [quarter; 2])).is_empty());
     Ok(())
 }
 
@@ -142,9 +166,45 @@ fn a_rate_is_timed_by_when_the_samples_were_sent() -> triq::Result {
             }
         }
     }
-    let found = rates(&first, &second);
+    let mut rates = Rates::default();
+    rates.take(&first);
+    let found = rates.take(&second);
     for port in [format!("{}/imu/pose", scene.robot.name()), format!("{}/viewer/pose", scene.desk.name())] {
         assert!((found[&port] - 60.0).abs() < 1e-6, "{port}: {}", found[&port]);
     }
+    Ok(())
+}
+
+#[test]
+fn a_rate_is_counted_over_the_last_three_seconds_or_as_many_as_is_said() -> triq::Result {
+    let scene = Scene::new()?;
+    let (base, port) = (scene.machine(), format!("{}/imu/pose", scene.robot.name()));
+    // One sample a second, the first as the first report is made, and a report every half
+    // second. Counted from one report to the next it would read 1 and 0 a second in turn, as
+    // every other report has nothing new. Counted over three seconds it reads 1.
+    let mut rates = Rates::default();
+    let read = |rates: &mut Rates, half: u64, count: u64, sent: u64| {
+        rates.take(&report(&base, half * SECOND / 2, count, sent)).get(&port).copied()
+    };
+    let slow: Vec<Option<f64>> = (0..=20).map(|half| read(&mut rates, half, half / 2 + 1, half / 2 * SECOND)).collect();
+    assert_eq!(slow[..2], [None, Some(0.0)], "one report says nothing, and at the next nothing more was sent");
+    assert!(slow[2..].iter().all(|rate| *rate == Some(1.0)), "{slow:?}");
+    // How long it is counted over can be said: over half a second, it is 1 and 0 in turn.
+    let mut rates = Rates::over(Duration::from_millis(500));
+    let rough: Vec<Option<f64>> = (0..=7).map(|half| read(&mut rates, half, half / 2 + 1, half / 2 * SECOND)).collect();
+    assert_eq!(rough[2..], [1.0, 0.0, 1.0, 0.0, 1.0, 0.0].map(Some));
+
+    // A hundred a second for two seconds, and then none. What was sent is still within the
+    // three seconds for as long after it stopped, and reads as fast as it was sent; then none.
+    let mut rates = Rates::default();
+    let stopped: Vec<Option<f64>> = (0..=12)
+        .map(|half| {
+            let sent = (half * SECOND / 2).min(2 * SECOND);
+            read(&mut rates, half, sent / (SECOND / 100) + 1, sent)
+        })
+        .collect();
+    assert_eq!(stopped[0], None);
+    assert!(stopped[1..10].iter().all(|rate| *rate == Some(100.0)), "{stopped:?}");
+    assert!(stopped[10..].iter().all(|rate| *rate == Some(0.0)), "{stopped:?}");
     Ok(())
 }

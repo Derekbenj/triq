@@ -1,8 +1,9 @@
-//! How fast samples pass through ports, worked out from two reports of the machine. A runtime
-//! counts what its ports send and receive, and says when; a rate is what a tool makes of two
-//! such reports.
+//! How fast samples pass through ports, worked out from reports of the machine. A runtime
+//! counts what its ports send and receive, and says when; a rate is what a tool makes of the
+//! reports it has had of late.
 use crate::Inventory;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
 
 /// One reading of a counter of samples.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,25 +51,79 @@ fn readings(inventory: &Inventory) -> BTreeMap<(String, &str), Reading> {
     readings
 }
 
-/// Samples per second through every port, by `runtime/node/port`, from two
-/// reports of the machine, such as two answers of [`discover`](crate::discover):
-/// zero for a port nothing passes through. An input's rate is the sum over
-/// the outputs it hears. A port that is new has no rate yet, and neither has
-/// anything in a program that started again in between.
-pub fn rates(before: &[Inventory], after: &[Inventory]) -> BTreeMap<String, f64> {
-    let mut rates = BTreeMap::new();
-    for now in after {
-        let earlier = before.iter().find(|earlier| earlier.runtime == now.runtime && earlier.pid == now.pid);
-        let Some(earlier) = earlier.filter(|earlier| earlier.taken_ns < now.taken_ns) else { continue };
-        let was = readings(earlier);
-        for ((port, source), reading) in readings(now) {
-            let before = was.get(&(port.clone(), source));
-            if let Some((before, passed)) =
-                before.and_then(|before| Some((before, reading.count.checked_sub(before.count)?)))
-            {
-                *rates.entry(port).or_insert(0.0) += passed as f64 / seconds_between(before, &reading);
+/// How long a rate is counted over, unless that is said otherwise. Over much less, a port that
+/// sends once a second reads none in every other report; over much more, a rate that has
+/// changed is slow to say so.
+const WINDOW: Duration = Duration::from_secs(3);
+
+/// How fast samples pass through every port, kept from one report of the machine to the next
+/// and counted over the last few seconds: three, or as many as [`Rates::over`] is told. A tool
+/// that watches the machine has one, and gives it every answer of [`discover`](crate::discover):
+///
+/// ```no_run
+/// let mut rates = triq::Rates::default();
+/// loop {
+///     let passing = rates.take(&triq::discover()?); // samples a second, by `runtime/node/port`
+///     # break;
+/// }
+/// # Ok::<(), triq::Error>(())
+/// ```
+#[derive(Debug)]
+pub struct Rates {
+    /// How long a rate is counted over, in nanoseconds.
+    window_ns: u64,
+    /// Every counter's readings of late, the oldest first, with the process that counts: by
+    /// port and source, as [`readings`] has them.
+    counters: BTreeMap<(String, String), (u32, VecDeque<Reading>)>,
+}
+
+impl Default for Rates {
+    fn default() -> Self {
+        Self::over(WINDOW)
+    }
+}
+
+impl Rates {
+    /// Rates that are counted over so long: a rate is steadier the longer that is, and slower
+    /// to follow a change.
+    pub fn over(window: Duration) -> Self {
+        Self { window_ns: window.as_nanos() as u64, counters: BTreeMap::new() }
+    }
+
+    /// Take in a report of the machine, and say the rates as they stand with it: samples per
+    /// second through every port, by `runtime/node/port`, and zero for a port nothing passes
+    /// through. An input's rate is the sum over the outputs it hears.
+    ///
+    /// A rate is counted from the newest reading that is as old as rates are counted over, or
+    /// from the oldest there is, and timed by when the samples were sent: see [`seconds_between`]. So a port
+    /// has a rate from its second report on, and none before; nor has anything in a program
+    /// that started again, whose counters began anew. What is in no report is forgotten.
+    pub fn take(&mut self, machine: &[Inventory]) -> BTreeMap<String, f64> {
+        let (mut rates, mut kept) = (BTreeMap::new(), BTreeMap::new());
+        for inventory in machine {
+            for ((port, source), now) in readings(inventory) {
+                let key = (port, source.to_owned());
+                let (pid, mut recent) = self.counters.remove(&key).unwrap_or_default();
+                // Counted by another process, or less than it was: nothing before this counts.
+                let follows = |last: &Reading| last.taken_ns <= now.taken_ns && last.count <= now.count;
+                if pid != inventory.pid || !recent.back().is_some_and(follows) {
+                    recent.clear();
+                }
+                while recent.len() > 1 && now.taken_ns - recent[1].taken_ns >= self.window_ns {
+                    recent.pop_front();
+                }
+                if let Some(before) = recent.front().filter(|before| before.taken_ns < now.taken_ns) {
+                    let passed = (now.count - before.count) as f64;
+                    *rates.entry(key.0.clone()).or_insert(0.0) += passed / seconds_between(before, &now);
+                }
+                // The same report again is no reading more.
+                if recent.back().is_none_or(|last| last.taken_ns < now.taken_ns) {
+                    recent.push_back(now);
+                }
+                kept.insert(key, (inventory.pid, recent));
             }
         }
+        self.counters = kept;
+        rates
     }
-    rates
 }

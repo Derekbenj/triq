@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::process::{Command, ExitCode};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use triq::{Error, Inventory, NodeInfo, NodeState, Placement, PortSpec, Remote, Watch};
 
 const USAGE: &str = "\
@@ -39,10 +39,7 @@ a pattern is a regular expression, looked for in each node's name as runtime/nod
 group: 'alpha|bravo' is every node that has alpha or bravo in one of those";
 
 /// How fast samples pass through each port, by `runtime/node/port`.
-type Rates = BTreeMap<String, f64>;
-/// How long the rates are counted over, at the least. Over less they are rough, and a change
-/// that is announced just after a look at the machine leaves next to nothing to count.
-const RATED: Duration = Duration::from_millis(500);
+type Passing = BTreeMap<String, f64>;
 
 /// What the tool does itself. A program is never run in the place of one of these.
 const COMMANDS: [&str; 16] = [
@@ -85,7 +82,7 @@ fn run(args: &[&str]) -> triq::Result<ExitCode> {
         [] | ["help" | "--help" | "-h"] => println!("{}", usage()),
         ["list", only @ ..] => {
             let machine = machine(pattern(only)?.as_ref())?;
-            machine.iter().for_each(|inventory| print!("{}", describe(inventory, &Rates::new())));
+            machine.iter().for_each(|inventory| print!("{}", describe(inventory, &Passing::new())));
         }
         ["json"] => println!("{}", serde_json::to_string_pretty(&triq::discover()?)?),
         ["json", "--kind", kind] => println!("{}", serde_json::to_string_pretty(&of_kind(triq::discover()?, kind))?),
@@ -203,20 +200,14 @@ fn machine(only: Option<&Regex>) -> triq::Result<Vec<Inventory>> {
 }
 
 /// Redraw the list when a runtime says it changed, and once a second for the counters. From
-/// the second look at the machine on, each port has how fast samples pass through it.
+/// the second look at the machine on, each port has how fast samples pass through it, counted
+/// over the last few seconds.
 fn watch(only: Option<&Regex>) -> triq::Result {
-    let watch = Watch::new()?;
-    // The look at the machine that the rates are counted from, with when it was; and the rates.
-    let (mut earlier, mut rates) = (None::<(Instant, Vec<Inventory>)>, Rates::new());
+    let (watch, mut rates) = (Watch::new()?, triq::Rates::default());
     loop {
         let machine = machine(only)?;
-        if earlier.as_ref().is_none_or(|(at, _)| at.elapsed() >= RATED) {
-            if let Some((_, before)) = &earlier {
-                rates = triq::rates(before, &machine);
-            }
-            earlier = Some((Instant::now(), machine.clone()));
-        }
-        let listing: String = machine.iter().map(|inventory| describe(inventory, &rates)).collect();
+        let passing = rates.take(&machine);
+        let listing: String = machine.iter().map(|inventory| describe(inventory, &passing)).collect();
         // Clear the terminal and start at the top.
         print!("\x1b[2J\x1b[H{listing}");
         std::io::stdout().flush()?;
@@ -257,7 +248,7 @@ fn spawn_options(options: &[&str]) -> triq::Result<(Placement, Value)> {
     Ok((placement, params))
 }
 
-fn describe(inventory: &Inventory, rates: &Rates) -> String {
+fn describe(inventory: &Inventory, rates: &Passing) -> String {
     let mut text = format!("{} (pid {})\n", inventory.runtime, inventory.pid);
     for pool in &inventory.pools {
         let kind = match (pool.shared, pool.polling) {
@@ -284,7 +275,7 @@ fn describe(inventory: &Inventory, rates: &Rates) -> String {
     text
 }
 
-fn describe_node(runtime: &str, node: &NodeInfo, rates: &Rates) -> String {
+fn describe_node(runtime: &str, node: &NodeInfo, rates: &Passing) -> String {
     let placement = match &node.placement {
         None => "run by the application".to_owned(),
         Some(Placement::Dedicated) => "own thread".to_owned(),
@@ -341,7 +332,7 @@ fn port(spec: &PortSpec) -> String {
 /// How fast samples pass through a port, to be written after what is said of it: `, 120/s`.
 /// Nothing for a port whose rate is not known: after one look at the machine, and when the
 /// port is new.
-fn rate(rates: &Rates, port: &str) -> String {
+fn rate(rates: &Passing, port: &str) -> String {
     match rates.get(port) {
         Some(rate) if *rate >= 10.0 || *rate == 0.0 => format!(", {rate:.0}/s"),
         Some(rate) => format!(", {rate:.1}/s"),
