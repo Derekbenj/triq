@@ -17,14 +17,13 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 const SMALLEST: (u16, u16) = (64, 18);
 /// From this many letters across, the programs of a family are two to a line.
 const WIDE: u16 = 100;
-/// From this many lines down there is room for the page's air: the headings are in squares
-/// then, as the name is, and the two it shows stand clear of the counts.
+/// From this many lines down the headings are in squares, as the name is.
 const TALL: u16 = 32;
-/// How many lines the top has: triq's name, and a little over and under it.
-const TOP: u16 = 6;
+/// How many lines the top has: triq's name is as high.
+const TOP: u16 = 4;
 /// From this many letters across, the page's buttons are at the top, each with its key before
 /// its word. In a narrower window the foot says those keys.
-const BUTTONS: u16 = 117;
+const BUTTONS: u16 = 110;
 
 pub(super) fn span(text: impl Into<String>, style: Style) -> Span<'static> {
     Span::styled(text.into(), style)
@@ -121,7 +120,7 @@ impl Term {
         let part = |y: u16, height: u16| Rect { x: area.x, y: area.y + y, width: area.width, height };
         self.top(frame, &look, part(0, TOP));
         self.counts(frame, &look, part(TOP, 1));
-        let tabs = TOP + 1 + u16::from(self.tall.get());
+        let tabs = TOP + 1;
         self.tabs(frame, &look, part(tabs, 2));
         let foot = self.foot(&look, area.width);
         let under = foot.len() as u16;
@@ -162,8 +161,10 @@ impl Term {
         };
         let beside = area.x + squares::NAME.0 as u16 + 5;
         let over = "── ON THIS MACHINE";
-        put(vec![span(over, look.of(look.accent))], beside, area.y + 2);
-        put(vec![span(headline, look.of(look.text).add_modifier(Modifier::BOLD))], beside, area.y + 3);
+        let headline = span(headline, look.of(look.text).add_modifier(Modifier::BOLD));
+        let said = beside + headline.width() as u16;
+        put(vec![span(over, look.of(look.accent))], beside, area.y + 1);
+        put(vec![headline], beside, area.y + 2);
         // How it is shown, with the one that is chosen raised over a line of the accent; and
         // in a wide window the page's other buttons after it. Each has its key before its
         // word while the key presses it: not while what is typed is typed into something.
@@ -201,8 +202,11 @@ impl Term {
         let all = shown.iter().map(Span::width).sum::<usize>() as u16;
         let from = area.right().saturating_sub(all + 1);
         if from >= beside + over.chars().count() as u16 + 3 {
-            put(under, from, area.y + 3);
-            put(shown, from, area.y + 2);
+            put(shown, from, area.y + 1);
+        }
+        // The line under the one that is chosen, where the sentence does not reach that far.
+        if from >= said + 2 {
+            put(under, from, area.y + 2);
         }
     }
 
@@ -346,11 +350,12 @@ impl Term {
     ) -> Vec<Line<'static>> {
         let over = span(format!("── {over}"), look.of(look.accent));
         let beside: usize = right.iter().map(Span::width).sum();
-        let squares = squares::letters(words, [colours[0], colours[2]])
+        let [letters, sides] = look.heading(colours);
+        let squares = squares::letters(words, [letters, sides])
             .filter(|squares| self.tall.get() && squares.wide() + beside + 2 <= width);
         let Some(squares) = squares else {
             // What they are of is left out, where there is not room for it.
-            let words = span(format!("{}  ", words.to_uppercase()), look.of(colours[0]).add_modifier(Modifier::BOLD));
+            let words = span(format!("{}  ", words.to_uppercase()), look.of(letters).add_modifier(Modifier::BOLD));
             let over = Some(over).filter(|over| words.width() + over.width() + beside + 2 <= width);
             return vec![spread([words].into_iter().chain(over).collect(), right, width, Style::new())];
         };
@@ -588,11 +593,7 @@ impl Term {
                 span("■ ", look.of(colour)),
                 span(name, look.of(colour).add_modifier(Modifier::BOLD)),
             ]));
-            for (down, row) in family.programs.chunks(columns).enumerate() {
-                // A card stands clear of the one over it.
-                if down > 0 {
-                    lines.push(Line::default());
-                }
+            for row in family.programs.chunks(columns) {
                 let from = lines.len();
                 let cells = row.iter().map(|program| self.item(look, program, each));
                 let gap = [span("  ", Style::new())];

@@ -1,7 +1,7 @@
 //! What the terminal draws in squares, as the page's arcade letters are made of squares: a
 //! letter of the terminal holds two of them, one over the other.
 use ratatui::style::Color;
-use triq_serve::term::look::{DARK, mixed};
+use triq_serve::term::look::{DARK, LIGHT, mixed};
 use triq_serve::term::squares::{self, Squares};
 
 const RED: Color = Color::Rgb(200, 0, 0);
@@ -66,24 +66,24 @@ fn triqs_name_is_four_letters_each_in_its_colour_and_out_of_line_with_the_one_be
         .flat_map(|y| (0..squares::NAME.0).map(move |x| (x, y)))
         .filter_map(|(x, y)| name.at(x, y))
         .collect();
-    // Of each letter its face, its side, and what is behind that.
+    // Of each letter its face, and its side behind it.
     for letter in [DARK.pink, DARK.yellow, DARK.cyan, DARK.green] {
-        assert!(letter.iter().all(|colour| all.contains(colour)), "{letter:?}");
+        assert!(letter[..2].iter().all(|colour| all.contains(colour)), "{letter:?}");
     }
+    // It is small: no higher than four lines of letters, and a quarter as wide as a narrow window.
+    assert!(squares::NAME.0 <= 25 && squares::NAME.1 <= 8, "{:?}", squares::NAME);
     // The T stands at the top, and the R a square lower.
     let top = |from: usize, to: usize| (0..squares::NAME.1).find(|y| (from..to).any(|x| name.at(x, *y).is_some()));
-    assert_eq!((top(0, 6), top(9, 14)), (Some(0), Some(1)));
-    assert!(
-        (0..squares::NAME.0).any(|x| name.at(x, squares::NAME.1 - 1).is_some()),
-        "it is no higher than it is said to be"
-    );
+    assert_eq!((top(0, 5), top(6, 11)), (Some(0), Some(1)));
+    let last = squares::NAME.1 - 1;
+    assert!((0..squares::NAME.0).any(|x| name.at(x, last).is_some()), "it is no higher than it is said to be");
 }
 
 #[test]
 fn the_graph_behind_the_top_thins_out_towards_the_name() {
-    let mut top = Squares::new(120, 12);
+    let mut top = Squares::new(120, 8);
     squares::graph(&mut top, &DARK);
-    let column = |x: usize| (0..12).filter_map(|y| top.at(x, y)).collect::<Vec<_>>();
+    let column = |x: usize| (0..8).filter_map(|y| top.at(x, y)).collect::<Vec<_>>();
     // Nothing of it at the left edge, where the name is.
     assert!((0..5).all(|x| column(x).is_empty()));
     // At the right all of it shows: cards, and wires in the colours of the name, seen through.
@@ -103,4 +103,30 @@ fn a_colour_that_is_partly_seen_through_is_between_it_and_what_is_under_it() {
     assert_eq!(mixed(white, black, 1.0), white);
     assert_eq!(mixed(white, black, 0.0), black);
     assert_eq!(mixed(Color::Rgb(200, 100, 0), black, 0.5), Color::Rgb(100, 50, 0));
+}
+
+/// How bright a colour is: 0 for black, 255 for white.
+fn bright(colour: Color) -> f64 {
+    match colour {
+        Color::Rgb(r, g, b) => 0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b),
+        _ => 0.0,
+    }
+}
+
+#[test]
+fn a_heading_is_written_in_what_stands_out_from_the_page_it_is_on() {
+    // On the dark page: bright letters, with sides that fall back towards the page.
+    for colours in [DARK.pink, DARK.yellow, DARK.cyan, DARK.green] {
+        let [letters, sides] = DARK.heading(colours);
+        assert!(bright(letters) > bright(sides) && bright(sides) > bright(DARK.bg), "{colours:?}");
+    }
+    // On the light page it is the other way about, or the letters would not be read: dark
+    // letters, no more than half as bright as the page, and paler sides.
+    for colours in [LIGHT.pink, LIGHT.yellow, LIGHT.cyan, LIGHT.green] {
+        let [letters, sides] = LIGHT.heading(colours);
+        assert!(bright(letters) < bright(sides) && bright(sides) < bright(LIGHT.bg), "{colours:?}");
+        assert!(bright(letters) < 0.5 * bright(LIGHT.bg), "{colours:?} is too pale to read: {letters:?}");
+    }
+    // The same of what a line is typed after, which is letters in a colour.
+    assert!(bright(LIGHT.prompt) < 0.5 * bright(LIGHT.well));
 }

@@ -109,11 +109,11 @@ pub const LIGHT: Look = Look {
     accent: rgb(0x6a45c8),
     good: rgb(0x128a42),
     good_well: rgb(0xe3f7ea),
-    warn: rgb(0xc98300),
+    warn: rgb(0xa66c00),
     bad: rgb(0xc2196f),
     bad_well: rgb(0xfde8f1),
     name: rgb(0x0b7fb5),
-    prompt: rgb(0xf59b14),
+    prompt: rgb(0xb0500f),
     pink: [rgb(0xff5fa8), rgb(0xee3f92), rgb(0xd6297d)],
     yellow: [rgb(0xffc21f), rgb(0xf59b14), rgb(0xe07c0a)],
     cyan: [rgb(0x2cc3f7), rgb(0x18a0dd), rgb(0x1284bd)],
@@ -148,6 +148,17 @@ impl Look {
     /// typed in, a word that is set apart.
     pub fn out_of(&self, on: Color) -> Color {
         mixed(self.text, on, 0.1)
+    }
+
+    /// The colours a heading is written in: its letters, and their sides. On the dark page the
+    /// letters are the face of the colour and the sides what is behind it. On the light page
+    /// that would be pale letters with heavy sides, which are not read at this size: there the
+    /// letters are the darkest of the colour, towards the text's, and the sides are pale.
+    pub fn heading(&self, [face, _, behind]: [Color; 3]) -> [Color; 2] {
+        match self.light {
+            true => [mixed(behind, self.text, 0.7), mixed(face, self.bg, 0.5)],
+            false => [face, behind],
+        }
     }
 
     /// The colour of a program's family, as the page has it: a family the page has no colour

@@ -628,8 +628,19 @@ fn gallery() {
     until(&mut term, |seen| seen.contains("stopped · after"));
     picture(&term, "many", (130, 44));
     picture(&term, "many-low", (110, 30));
+    // And on the light page: the programs, the command line with an answer, and a question.
     letter(&mut term, 't');
     picture(&term, "many-light", (130, 44));
+    letter(&mut term, '2');
+    write(&mut term, "list");
+    press(&mut term, KeyCode::Enter);
+    write(&mut term, "pau");
+    picture(&term, "line-light", (130, 44));
+    ctrl(&mut term, 'u');
+    press(&mut term, KeyCode::Esc);
+    letter(&mut term, 'q');
+    picture(&term, "quit-light", (130, 44));
+    press(&mut term, KeyCode::Esc);
     letter(&mut term, 't');
     letter(&mut term, 't');
     close(term);
@@ -646,8 +657,8 @@ fn it_looks_as_the_page_does_with_its_name_in_squares_and_its_buttons_in_their_c
     let drawn = buffer(&term, 130, 44);
     // The top is triq's name in squares, each letter in its colour, over a faint graph that
     // is drawn in squares too, to the right of what is said.
-    let top = |from: u16, to: u16| (0..6).flat_map(move |y| (from..to).map(move |x| (x, y)));
-    let name: Vec<Color> = top(2, 36).filter(|at| squares(drawn[*at].symbol())).map(|at| drawn[at].fg).collect();
+    let top = |from: u16, to: u16| (0..4).flat_map(move |y| (from..to).map(move |x| (x, y)));
+    let name: Vec<Color> = top(2, 28).filter(|at| squares(drawn[*at].symbol())).map(|at| drawn[at].fg).collect();
     for face in [DARK.pink[0], DARK.yellow[0], DARK.cyan[0], DARK.green[0]] {
         assert!(name.contains(&face), "no letter of the name is {face:?}");
     }
@@ -698,12 +709,12 @@ fn it_looks_as_the_page_does_with_its_name_in_squares_and_its_buttons_in_their_c
     assert!(["t  Dark", ", Settings", "S Stop all", "q Quit"].iter().all(|button| top.contains(button)), "{top}");
     assert!(!foot(&term).contains("Quit") && foot(&term).contains("Tab Command line"));
     // In a window too narrow for them, the foot says their keys.
-    let narrow = self::drawn(&term, 110, 30);
+    let narrow = self::drawn(&term, 100, 30);
     assert!(
         line_with(&narrow, "Dark").contains("Auto") && !line_with(&narrow, "Dark").contains("Settings"),
         "{narrow}"
     );
-    assert!(foot_in(&term, 110, 30).contains(", Settings") && foot_in(&term, 110, 30).contains("q Quit"), "{narrow}");
+    assert!(foot_in(&term, 100, 30).contains(", Settings") && foot_in(&term, 100, 30).contains("q Quit"), "{narrow}");
     // Where they do not fit on one line the foot has two, and no key is left unsaid.
     let small = foot_in(&term, 64, 18);
     assert!(

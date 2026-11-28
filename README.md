@@ -548,15 +548,16 @@ by the same code, and works out what to show as the page does: `src/logic.rs` is
 started, named, told its arguments, stopped and found again here as it is there, in the same
 words, and what one started the other finds: the programs depend on neither.
 
-It is drawn as near to the page as letters come. triq's name is in squares, two to a letter's
-height, in the shapes of the page's font and over the page's faint graph. A heading is in
-squares too where the window has 32 lines or more, and in letters in a lower one. What runs and
+It is drawn as near to the page as letters come, and as low as it can be: the top is four
+lines. triq's name is in squares, two to a letter's height, over the page's faint graph. A
+heading is in squares too where the window has 32 lines or more, and in letters in a lower one;
+on the light page its letters are the dark of its colour, so that they are read. What runs and
 the programs are cards with their family's colour at the edge, what starts is green and what
 stops is pink, and a window in front dims what is behind it.
 
 Keys act on what is selected, and the foot says which, in the words of the page's buttons: a
 button is drawn as it is on the page, and the foot says the key that presses it. The buttons at
-the top of the page have their keys before their words, in a window 117 letters wide or more;
+the top of the page have their keys before their words, in a window 110 letters wide or more;
 in a narrower one the foot says those too, on as many lines as it needs. A box that is typed in
 has the keys until Esc.
 

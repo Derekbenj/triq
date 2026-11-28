@@ -114,25 +114,23 @@ pub fn letters(words: &str, [face, side]: [Color; 2]) -> Option<Squares> {
 }
 
 /// How wide and how high triq's name is, in squares.
-pub const NAME: (usize, usize) = (33, 10);
+pub const NAME: (usize, usize) = (25, 7);
 
-/// triq's name, as on the page: four letters of the page's own font, each in its colour and
-/// out of line with the one before it, with its side showing behind it and something darker
-/// behind that.
+/// triq's name: four letters of squares, each in its colour and out of line with the one
+/// before it, with its side showing behind it, a square down and to the right.
 pub fn name(squares: &mut Squares, look: &Look, (x, y): (usize, usize)) {
-    const LETTERS: [[&str; 7]; 4] = [
-        [".######", "...##..", "...##..", "...##..", "...##..", "...##..", "...##.."],
-        ["######.", "##...##", "##...##", "##..###", "#####..", "##.###.", "##..###"],
-        [".######", "...##..", "...##..", "...##..", "...##..", "...##..", ".######"],
-        [".#####.", "##...##", "##...##", "##...##", "##.####", "##..##.", ".####.#"],
+    const LETTERS: [[&str; 5]; 4] = [
+        ["#####", "..#..", "..#..", "..#..", "..#.."],
+        ["####.", "#...#", "####.", "#..#.", "#...#"],
+        ["#####", "..#..", "..#..", "..#..", "#####"],
+        [".###.", "#...#", "#...#", "#..#.", ".##.#"],
     ];
     let colours = [look.pink, look.yellow, look.cyan, look.green];
-    for (at, (letter, [face, side, behind])) in LETTERS.iter().zip(colours).enumerate() {
+    for (at, (letter, [face, side, _])) in LETTERS.iter().zip(colours).enumerate() {
         // Every other letter stands a square lower.
-        let (x, y) = (x + at * 8, y + at % 2);
-        for (shift, colour) in [(2, behind), (1, side), (0, face)] {
-            squares.shape(letter, (x + shift, y + shift), colour);
-        }
+        let (x, y) = (x + at * 6, y + at % 2);
+        squares.shape(letter, (x + 1, y + 1), side);
+        squares.shape(letter, (x, y), face);
     }
 }
 
@@ -143,10 +141,10 @@ pub fn name(squares: &mut Squares, look: &Look, (x, y): (usize, usize)) {
 pub fn graph(squares: &mut Squares, look: &Look) {
     // One of them: how wide it is; its cards, by their upper left and how wide and high they
     // are; and its wires, from square to square. The last goes on to the next one's first card.
-    const WIDE: usize = 40;
-    const CARDS: [(usize, usize, usize, usize); 4] = [(2, 4, 8, 4), (17, 1, 8, 4), (16, 7, 8, 4), (32, 4, 6, 4)];
+    const WIDE: usize = 36;
+    const CARDS: [(usize, usize, usize, usize); 4] = [(2, 3, 7, 3), (14, 0, 7, 3), (13, 5, 7, 3), (27, 3, 6, 3)];
     const WIRES: [((usize, usize), (usize, usize)); 5] =
-        [((10, 5), (16, 2)), ((10, 6), (15, 9)), ((25, 2), (31, 5)), ((24, 9), (31, 6)), ((38, 5), (41, 5))];
+        [((9, 4), (13, 1)), ((9, 5), (12, 6)), ((21, 1), (26, 4)), ((20, 6), (26, 5)), ((33, 4), (37, 4))];
     let wide = squares.wide();
     let wires = [look.pink[0], look.cyan[0], look.yellow[0], look.green[0], look.accent];
     // How much of it shows so far across: nothing at the left, and all of it from near the middle.
@@ -163,7 +161,7 @@ pub fn graph(squares: &mut Squares, look: &Look) {
                 let colour = if row == 0 { look.card } else { mixed(look.card, look.top, 0.45) };
                 put(from + x + column, y + row, colour);
             }
-            (1..across - 3).for_each(|column| put(from + x + column, y + 2, look.card_line));
+            (1..across - 3).for_each(|column| put(from + x + column, y + 1, look.card_line));
         }
         for (((x, y), (to_x, to_y)), colour) in WIRES.into_iter().zip(wires) {
             for across in 0..=to_x - x {
