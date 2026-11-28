@@ -666,7 +666,7 @@ fn what_comes_with_every_message_is_drawn_up_to_the_present() -> triq::Result {
     assert!(read, "a number on a chart is read");
     scene.imu.pose.send(pose(5.0))?;
     assert!(wait_for(|| harness.state().signals.latest(&sensor, height) == Some(5.0)));
-    let sent = harness.state().signals.line(&sensor, height, 0.0, f64::MAX).last().expect("its point").0;
+    let sent = harness.state().signals.line(&sensor, height, 0.0, f64::MAX, usize::MAX).last().expect("its point").0;
     harness.state_mut().now = sent + 0.05;
     harness.run_steps(2);
     assert!(shows(&harness, "5.00"), "a twentieth of a second after it was sent, the chart reaches up to it");

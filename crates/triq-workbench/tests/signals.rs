@@ -57,32 +57,43 @@ fn the_numbers_inside_a_topic_are_kept_while_it_is_watched() -> triq::Result {
     scene.imu.pose.send(pose(1.5))?;
     assert!(wait_for(|| signals.latest(&sensor, "translation[0]") == Some(1.5)), "the newest value is at hand");
     assert_eq!(signals.latest(&sensor, "rotation[3]"), Some(1.0));
-    assert!(signals.line(&sensor, "translation[0]", 0.0, f64::MAX).is_empty(), "its past is kept only for a chart");
+    assert!(
+        signals.line(&sensor, "translation[0]", 0.0, f64::MAX, usize::MAX).is_empty(),
+        "its past is kept only for a chart"
+    );
 
     // With a number on a chart, every message leaves a point: when it was sent, and the value.
     signals.watch(wanted([(&sensor, &["translation[0]"])]));
     assert!(wait_for(|| {
         // The tap may have been asked for the past before it heard of the chart: send until it keeps something.
         scene.imu.pose.send(pose(0.0)).expect("send");
-        !signals.line(&sensor, "translation[0]", 0.0, f64::MAX).is_empty()
+        !signals.line(&sensor, "translation[0]", 0.0, f64::MAX, usize::MAX).is_empty()
     }));
     // Wait for the last of those to have come through, so that what follows is all that follows.
     scene.imu.pose.send(pose(99.0))?;
-    let newest = || signals.line(&sensor, "translation[0]", 0.0, f64::MAX).last().map(|(_, value)| *value);
+    let newest = || signals.line(&sensor, "translation[0]", 0.0, f64::MAX, usize::MAX).last().map(|(_, value)| *value);
     assert!(wait_for(|| newest() == Some(99.0)));
-    let before = signals.line(&sensor, "translation[0]", 0.0, f64::MAX).len();
+    let before = signals.line(&sensor, "translation[0]", 0.0, f64::MAX, usize::MAX).len();
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
     for x in [1.0, 2.0, 3.0] {
         scene.imu.pose.send(pose(x))?;
     }
-    assert!(wait_for(|| signals.line(&sensor, "translation[0]", 0.0, f64::MAX).len() == before + 3));
-    let line = signals.line(&sensor, "translation[0]", 0.0, f64::MAX);
+    assert!(wait_for(|| signals.line(&sensor, "translation[0]", 0.0, f64::MAX, usize::MAX).len() == before + 3));
+    let line = signals.line(&sensor, "translation[0]", 0.0, f64::MAX, usize::MAX);
     let newest = &line[before..];
     assert_eq!(newest.iter().map(|(_, value)| *value).collect::<Vec<_>>(), [1.0, 2.0, 3.0], "none is skipped");
     assert!(newest.windows(2).all(|pair| pair[0].0 < pair[1].0) && (newest[0].0 - started).abs() < 1.0);
     // Only what is asked for is given: the points from a time on.
-    assert_eq!(signals.line(&sensor, "translation[0]", newest[1].0, f64::MAX), newest[1..]);
-    assert!(signals.line(&sensor, "translation[1]", 0.0, f64::MAX).is_empty(), "the others are not on a chart");
+    assert_eq!(signals.line(&sensor, "translation[0]", newest[1].0, f64::MAX, usize::MAX), newest[1..]);
+    // And the point nearest a time, which is what a chart says of the line under the pointer.
+    let between = (2.0 * newest[1].0 + newest[2].0) / 3.0;
+    assert_eq!(signals.nearest(&sensor, "translation[0]", between), Some(newest[1]));
+    assert_eq!(signals.nearest(&sensor, "translation[0]", f64::MAX), Some(newest[2]));
+    assert_eq!(signals.nearest(&sensor, "translation[1]", between), None);
+    assert!(
+        signals.line(&sensor, "translation[1]", 0.0, f64::MAX, usize::MAX).is_empty(),
+        "the others are not on a chart"
+    );
 
     // No longer watched, it is no longer read.
     signals.watch(Wanted::new());
@@ -111,7 +122,10 @@ fn a_topic_that_is_not_there_yet_is_read_once_it_is() -> triq::Result {
     });
     assert!(read, "the number is read");
     assert!(signals.watched(&sensor).unwrap().problem.is_none() && imu.pose.subscribers() == 1);
-    assert!(!signals.line(&sensor, "translation[0]", 0.0, f64::MAX).is_empty(), "and its past is kept for the chart");
+    assert!(
+        !signals.line(&sensor, "translation[0]", 0.0, f64::MAX, usize::MAX).is_empty(),
+        "and its past is kept for the chart"
+    );
     Ok(())
 }
 
@@ -163,7 +177,7 @@ fn a_topic_of_another_program_is_read_for_what_can_be_known_of_it()
     let before = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs_f64();
     slice.loan_slice_uninit(3)?.write_from_slice(&[1, 2, 3]).send()?;
     assert!(wait_for(|| signals.latest(&sliced, "length") == Some(3.0)));
-    let line = signals.line(&sliced, "length", 0.0, f64::MAX);
+    let line = signals.line(&sliced, "length", 0.0, f64::MAX, usize::MAX);
     assert!(line.len() == 1 && line[0].0 >= before && line[0].0 < before + 3.0);
     Ok(())
 }

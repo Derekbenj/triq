@@ -11,6 +11,7 @@ pub mod draft;
 pub mod feed;
 pub mod graph;
 pub mod history;
+pub mod past;
 pub mod reach;
 pub mod recording;
 pub mod search;

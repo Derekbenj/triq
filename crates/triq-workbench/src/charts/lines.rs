@@ -87,13 +87,25 @@ impl Trace {
     }
 
     /// The number from the time `since` to the present, `now`, as far as it
-    /// is drawn: pairs of time and value, oldest first.
-    fn line(&self, recorded: Recorded<'_>, since: f64, now: f64) -> Vec<(f64, f64)> {
+    /// is drawn: pairs of time and value, oldest first. `fine` is how many
+    /// points the chart wants across that time at the least: a number inside
+    /// messages may have a thousand times more, and is then given as the
+    /// lowest and highest of each stretch of them.
+    fn line(&self, recorded: Recorded<'_>, since: f64, now: f64, fine: usize) -> Vec<(f64, f64)> {
         match self {
             Trace::Heard { connection, stat } => recorded.history.line(connection, *stat, since, now - BEHIND),
             Trace::Sent { output } => recorded.history.sent(output, since, now - BEHIND),
             // It came with a message, and the message is here.
-            Trace::Inside { topic, number } => recorded.signals.line(topic, number, since, now),
+            Trace::Inside { topic, number } => recorded.signals.line(topic, number, since, now, fine),
+        }
+    }
+
+    /// The number as it was nearest a time: when that was, and the value. `drawn` is its
+    /// line as the chart draws it, which for a number inside messages may not be every point.
+    fn nearest(&self, recorded: Recorded<'_>, drawn: &[(f64, f64)], at: f64) -> Option<(f64, f64)> {
+        match self {
+            Trace::Inside { topic, number } => recorded.signals.nearest(topic, number, at),
+            _ => drawn.iter().min_by(|one, other| (one.0 - at).abs().total_cmp(&(other.0 - at).abs())).copied(),
         }
     }
 }
@@ -233,8 +245,10 @@ pub(super) fn lines(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>, now:
     corner(ui, foot, Layout::left_to_right(Align::Center), left);
     corner(ui, foot, Layout::right_to_left(Align::Center), right);
 
-    // A line that is hidden has no points here: it is not drawn, and the chart does not reach for it.
-    let points = |line: &Line| if line.pen.hidden { Vec::new() } else { line.trace.line(recorded, since, until) };
+    // A line that is hidden has no points here: it is not drawn, and the chart does not reach
+    // for it. Two points for each pixel across show all there is to see of a line.
+    let fine = 2 * area.width().max(1.0) as usize;
+    let points = |line: &Line| if line.pen.hidden { Vec::new() } else { line.trace.line(recorded, since, until, fine) };
     let lines: Vec<Vec<(f64, f64)>> = chart.lines.iter().map(points).collect();
     let found = extent(lines.iter().flatten().map(|(_, value)| *value));
     // From which value to which it reaches. What it keeps to by itself is of the lines it
@@ -329,10 +343,10 @@ pub(super) fn lines(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>, now:
         painter.vline(pointer.x, area.y_range(), crossing);
         painter.hline(area.x_range(), pointer.y, crossing);
         drawn.on_hover_ui_at_pointer(|ui| {
-            for (line, points) in chart.lines.iter().zip(&lines) {
-                let nearest = points.iter().min_by(|a, b| (a.0 - at).abs().total_cmp(&(b.0 - at).abs()));
+            for (line, points) in chart.lines.iter().zip(&lines).filter(|(line, _)| !line.pen.hidden) {
+                let nearest = line.trace.nearest(recorded, points, at);
                 if let Some((_, value)) = nearest.filter(|(time, _)| (time - at).abs() <= 1.0) {
-                    ui.label(format!("{} {}{}", line.trace.name(), written(*value), line.trace.unit()));
+                    ui.label(format!("{} {}{}", line.trace.name(), written(value), line.trace.unit()));
                 }
             }
             match paused {

@@ -8,9 +8,10 @@
 //! Reading a topic makes the workbench one more of its readers, so only what
 //! somebody looks at is read: a topic opened in the list, or with a number on
 //! a chart. The past of a number is kept from when it is put on a chart.
-use crate::history::{History, between, together};
+use crate::history::{History, together};
+use crate::past::Past;
 use crate::recording::{self, Progress, Recording, What, Writer};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -28,7 +29,8 @@ const IDLE: Duration = Duration::from_millis(50);
 const AT_ONCE: usize = 64;
 /// How often the topics of the machine are listed again.
 const LISTED: Duration = Duration::from_secs(1);
-/// How many points of one number are kept: 16 MB of them.
+/// How many points of one number are kept: 16 MB of them, and a fifth as much again for the
+/// stretches a chart draws where the points are many.
 const MOST: usize = 1_000_000;
 /// How long a thread that was told to stop is waited for.
 const PATIENCE: Duration = Duration::from_secs(1);
@@ -61,7 +63,7 @@ struct State {
 }
 
 /// The past of the numbers a chart wants, by name: when each message was sent, and the value.
-type Lines = BTreeMap<String, VecDeque<(f64, f64)>>;
+type Lines = BTreeMap<String, Past>;
 
 /// A topic that is being read.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -120,11 +122,21 @@ impl Signals {
         numbers.iter().find(|(name, _)| name == number)?.1
     }
 
-    /// One number of a topic between two times, as a chart draws it: pairs of time and value, oldest first.
-    pub fn line(&self, topic: &str, number: &str, since: f64, until: f64) -> Vec<(f64, f64)> {
+    /// One number of a topic between two times, as a chart draws it: pairs of time and value,
+    /// oldest first. `fine` is how many points the chart wants across that time at the least,
+    /// two for each of its pixels: where there are many times more, it is given the lowest and
+    /// highest of each stretch of them, which draws the same. See [`Past::between`]. Asked
+    /// for as finely as can be, `usize::MAX`, it is every point.
+    pub fn line(&self, topic: &str, number: &str, since: f64, until: f64, fine: usize) -> Vec<(f64, f64)> {
         let state = self.shared.state.lock().unwrap();
-        let line = state.read.get(topic).and_then(|(_, lines)| lines.get(number));
-        line.map_or(Vec::new(), |line| between(line, |point| *point, since, until))
+        let past = state.read.get(topic).and_then(|(_, lines)| lines.get(number));
+        past.map_or(Vec::new(), |past| past.between(since, until, fine))
+    }
+
+    /// One number of a topic as it was nearest a time: when that was, and the value.
+    pub fn nearest(&self, topic: &str, number: &str, at: f64) -> Option<(f64, f64)> {
+        let state = self.shared.state.lock().unwrap();
+        state.read.get(topic)?.1.get(number)?.nearest(at)
     }
 }
 
@@ -135,7 +147,7 @@ impl Signals {
     pub fn points(&self, topic: &str, numbers: &[&str], since: f64, until: f64) -> Vec<(f64, [f64; 3])> {
         let state = self.shared.state.lock().unwrap();
         let Some((_, lines)) = state.read.get(topic) else { return Vec::new() };
-        let lines: Option<Vec<_>> = numbers.iter().map(|number| lines.get(*number)).collect();
+        let lines: Option<Vec<_>> = numbers.iter().map(|number| lines.get(*number).map(Past::points)).collect();
         lines.map_or(Vec::new(), |lines| together(&lines, since, until))
     }
 }
@@ -332,11 +344,9 @@ fn read(taps: &Taps, shared: &Shared) {
                 for ((name, latest), value) in watched.numbers.iter_mut().zip(values) {
                     *latest = value;
                     if let (Some(value), true) = (value, wanted[topic].contains(name)) {
-                        let line = lines.entry(name.clone()).or_default();
-                        line.push_back((sent, value));
-                        while line.len() > MOST || line.front().is_some_and(|old| old.0 < sent - History::LONGEST) {
-                            line.pop_front();
-                        }
+                        let past = lines.entry(name.clone()).or_default();
+                        past.push(sent, value);
+                        past.keep(MOST, sent - History::LONGEST);
                     }
                 }
             }
