@@ -877,8 +877,10 @@ and Windows, Ctrl takes the place of `Cmd`; on a Mac it works as well.
 - `Grid`, written on the chart, draws lines across it at round values and up it at round times,
   each with its number: how long before the present, or before the pause. The chart then says
   those in the place of the values at its top and bottom.
-- Hover over a chart to read the value of every line at that moment. `Reverse` `y` turns the
-  chart upside down: the smallest value is at the top. Each chart's `Grid` and `Snap`, and
+- Hover over a chart to read the value of every line at that moment: two lines cross under the
+  pointer, one up the chart at that time and one across it at that value, and beside them is
+  what each line was then, when that was, and the value the pointer is level with. `Reverse`
+  `y` turns the chart upside down: the smallest value is at the top. Each chart's `Grid` and `Snap`, and
   what was scaled by hand, are kept with the layout.
 - `Pause`, written on every chart, holds that chart at that moment: it ends there, and not at the
   present, while the others go on. `Pause all charts`, in the row over them, holds every chart
@@ -891,23 +893,48 @@ and Windows, Ctrl takes the place of `Cmd`; on a Mac it works as well.
   long before the pause it begins and ends, and are set there. It shows nothing from after the
   pause or from before what is kept, and no less than a twentieth of a second.
 - `Record` writes down what comes in, for as long as it is on: also while the charts are held
-  still, and while their window is closed. A recording is a folder of its own with a file for
-  each topic, `robot.imu.pose.csv` for `robot/imu/pose`: a first line that names the columns,
-  `time` and each number of the topic's messages, and then a line for every message, with when
-  it was sent, in seconds since 1970, and its numbers. A spreadsheet, a script and PlotJuggler
-  read such a file as it is.
+  still, and while their window is closed. A recording is a folder of its own with three files
+  for each topic, called by it: for `robot/imu/pose`,
+  - `robot.imu.pose.csv`, the numbers: a first line that names the columns, `time` and each
+    number of the topic's messages, and then a line for every message, with when it was sent,
+    in seconds since 1970, and its numbers. A spreadsheet, a script and PlotJuggler read such a
+    file as it is.
+  - `robot.imu.pose.raw`, the messages themselves: the bytes of each as it was sent, one
+    message after another with nothing between, in the order of the lines. Whatever a message
+    holds is kept, numbers or not, and the recorder does not need to know what it is. A
+    message that is no list is always as many bytes; of a list, its line's `length` says how
+    many elements it has.
+  - `robot.imu.pose.json`, what those bytes are, for a program that was not built with the
+    type: what a message is called, how many bytes one is, whether a message is a list of
+    them, and where its numbers lie in it and in what travels beside it.
+- So a topic of pictures is recorded as its pixels, frame after frame, and made a film of
+  afterwards by whatever makes films. A camera of the Bevy simulator sends four bytes to a
+  pixel, red, green, blue and how solid, row after row; how many pixels across and down is in
+  its `.csv`, as `header.width` and `header.height`, and how many a second is the camera's
+  `hz`:
+
+  ```sh
+  ffmpeg -f rawvideo -pixel_format rgba -video_size 320x240 -framerate 30 \
+         -i bevy.view.image.raw -pix_fmt yuv420p flight.mp4
+  ```
 - `of what, and where`, beside it, unfolds what the recorder is told: whether it records the
-  topics that have a number on a chart or everything that is sent on the machine, every topic of
-  which is then read; what the recording is called, which is the time it begins unless a name is
+  topics that have a number on a chart, everything that is sent on the machine, every topic of
+  which is then read, or the outputs that are chosen; what the recording is called, which is the time it begins unless a name is
   given; and the folder it is put in, `~/triq-recordings` at first, with the folders in that one
   listed to go into and `Up` to leave it. A name that is taken gets a number, so no recording is
   written into another. The row says where the recording goes and how many messages it has.
+- An output is chosen for the recorder by `record this`, the button under it in the list of
+  numbers, which is down while it is chosen; pressing it has the recorder record the outputs
+  that are chosen. It need be on no chart, and nobody need look at it: it is read for the
+  recording. Which are chosen is listed beside the recorder's button, each with a `×` that
+  takes it out again. They are for the next recording: one that is on is as it was begun.
 - The recorder is a node: the workbench is a runtime itself, `workbench`, or `workbench2` beside
   another, and `recorder` is its one node, whose settings are what the button and what is beside
   it say. So a `triq` command tells it what the button is told, from a script or another shell:
 
   ```sh
   triq change workbench/recorder '{"recording": true, "name": "flight-3", "what": "all"}'
+  triq change workbench/recorder '{"what": "chosen", "chosen": ["bevy/view/image", "quadcopter/alpha.body/state"]}'
   triq change workbench/recorder '{"recording": false}'
   ```
 

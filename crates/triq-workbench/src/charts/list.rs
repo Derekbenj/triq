@@ -8,10 +8,13 @@
 //! more of those that are chosen. With Shift held, every number of the list
 //! from the one that was chosen last to this one is. Whichever of them is
 //! dragged onto a chart takes the others along.
+//!
+//! Under every output is a button that chooses it for the recorder: see `recording.rs`.
 use super::lines::written;
 use super::{Carried, Recorded, Trace, carried};
 use crate::colors::{Colors, dot};
 use crate::history::Stat;
+use crate::recording::{Recorder, What};
 use crate::signals::Signals;
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{self, Color32, Ui};
@@ -64,12 +67,13 @@ type Entry = (String, String, Vec<Trace>, bool);
 /// is typed in `search` is looked for in the names: only what is found is listed, and open.
 /// Each number can be dragged onto a chart, and `chosen` are those that go together. A topic
 /// can be opened, to see the numbers inside its messages; the topics that are open are returned.
+/// And a topic is chosen for the `recorder` by the button under its name.
 pub(super) fn numbers(
     ui: &mut Ui,
     (recorded, colors): (Recorded<'_>, &Colors),
     chosen: &mut Vec<Trace>,
-    only: &mut Option<String>,
-    search: &mut String,
+    (only, search): (&mut Option<String>, &mut String),
+    recorder: &mut Recorder,
 ) -> BTreeSet<String> {
     let Recorded { history, signals } = recorded;
     // What each is called, what is said under that, its numbers, and whether it is a topic.
@@ -156,7 +160,12 @@ pub(super) fn numbers(
                 for (name, about, numbers, topic) in entries {
                     ui.vertical(|ui| {
                         rows.entry(ui, &name, color);
-                        ui.weak(about);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.weak(about);
+                            if topic {
+                                record_this(ui, &name, recorder);
+                            }
+                        });
                         for trace in numbers {
                             let value = trace.latest(recorded).map_or(String::new(), |value| written(value) + trace.unit());
                             rows.number(ui, trace, value);
@@ -179,6 +188,20 @@ pub(super) fn numbers(
     });
     rows.settle();
     opened
+}
+
+/// The button under an output that chooses it for the recorder, and is down while it is
+/// chosen. Pressed, the recorder records the outputs that are chosen: that is why one presses
+/// it. What is chosen is for the next recording: one that is on is as it was begun.
+fn record_this(ui: &mut Ui, output: &str, recorder: &mut Recorder) {
+    let about = "Have the recorder write down what this output sends. It records the outputs that are chosen so, \
+                 and no others, from when Record is next pressed.";
+    let chosen = recorder.chosen.contains(output);
+    let button = egui::Button::selectable(chosen, egui::RichText::new("record this").small());
+    if ui.add_enabled(!recorder.recording, button).on_hover_text(about).clicked() && !recorder.chosen.remove(output) {
+        recorder.chosen.insert(output.to_owned());
+        recorder.what = What::Chosen;
+    }
 }
 
 /// The rows of the list as they are drawn.

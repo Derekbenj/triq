@@ -1,11 +1,24 @@
 //! A recording: what comes in, written down while it is on.
 //!
-//! It is a folder with a file for each topic, called by the topic. A file's first line names
-//! its columns, `time` and each number of the topic's messages, and every message is a line
-//! after that: when it was sent, in seconds since 1970, and its numbers. Lines of text with
-//! commas between, which a spreadsheet, a script and PlotJuggler read alike.
+//! It is a folder with three files for each topic, called by the topic.
+//!
+//! `robot.imu.pose.csv` is the numbers. Its first line names its columns, `time` and each
+//! number of the topic's messages, and every message is a line after that: when it was sent,
+//! in seconds since 1970, and its numbers. Lines of text with commas between, which a
+//! spreadsheet, a script and PlotJuggler read alike.
+//!
+//! `robot.imu.pose.raw` is the messages themselves: the bytes of each as it was sent, one
+//! message after another with nothing between, in the order of the lines. So whatever a
+//! message holds is kept, numbers or not, and nothing here needs to know what it is: a topic
+//! of pictures is its pixels, frame after frame, which a program that makes a film takes as
+//! they are. A message that is no list is always as many bytes; of a list, the line says how
+//! long each is.
+//!
+//! `robot.imu.pose.json` says what those bytes are, for a program that was not built with the
+//! type: what a message is called, how many bytes one is, whether a message is a list of
+//! them, and where its numbers lie in it and in what travels beside it.
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -15,19 +28,21 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// still being added to.
 const HANDED_ON: Duration = Duration::from_millis(250);
 
-/// What is recorded: the topics that have a number on a chart, or every topic there is on
-/// the machine.
+/// What is recorded: the topics that have a number on a chart, every topic there is on the
+/// machine, or the outputs that were chosen for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum What {
     #[default]
     Charts,
     All,
+    Chosen,
 }
 
 /// What the recorder is told, by its button and what is beside it, or by a `triq` command:
-/// whether it records, of what, the folder its recordings are put in, and what the next is
-/// called. With no name a recording is called by the time it begins.
+/// whether it records, of what, the folder its recordings are put in, what the next is
+/// called, and the outputs that are chosen, by name, for when it records those. With no name
+/// a recording is called by the time it begins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Recorder {
@@ -35,11 +50,13 @@ pub struct Recorder {
     pub what: What,
     pub folder: String,
     pub name: String,
+    pub chosen: BTreeSet<String>,
 }
 
 impl Default for Recorder {
     fn default() -> Self {
-        Self { recording: false, what: What::Charts, folder: "~/triq-recordings".to_owned(), name: String::new() }
+        let (folder, name) = ("~/triq-recordings".to_owned(), String::new());
+        Self { recording: false, what: What::Charts, folder, name, chosen: BTreeSet::new() }
     }
 }
 
@@ -65,11 +82,13 @@ pub fn inside(folder: &Path) -> Vec<String> {
     names
 }
 
-/// A recording that is asked for: the folder it is written into, and of what it is.
+/// A recording that is asked for: the folder it is written into, of what it is, and the
+/// outputs that were chosen, if it is of those.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recording {
     pub folder: PathBuf,
     pub what: What,
+    pub chosen: BTreeSet<String>,
 }
 
 /// How a recording stands: where it is written, how many topics have a file by now and how
@@ -88,9 +107,19 @@ fn plain(name: &str) -> String {
     name.chars().map(kept).collect()
 }
 
-/// The file of a topic in a recording: the topic's name, with a dot where it has a slash.
+/// The file of a topic's numbers in a recording: the topic's name, with a dot where it has a slash.
 pub fn file_of(topic: &str) -> String {
     format!("{}.csv", plain(&topic.replace('/', ".")))
+}
+
+/// The file of its messages' bytes, beside that.
+pub fn bytes_of(topic: &str) -> String {
+    format!("{}.raw", plain(&topic.replace('/', ".")))
+}
+
+/// And the file that says what those bytes are.
+pub fn about_of(topic: &str) -> String {
+    format!("{}.json", plain(&topic.replace('/', ".")))
 }
 
 /// The first line of a file: what its columns are.
@@ -162,8 +191,9 @@ pub fn make(folder: &Path) -> std::io::Result<()> {
 /// The files of a recording as they are written.
 pub(crate) struct Writer {
     progress: Progress,
-    /// The file of each topic that had a message. None for one that could not be made.
-    files: BTreeMap<String, Option<BufWriter<File>>>,
+    /// The files of each topic that had a message: of its numbers, and of its bytes. None for
+    /// one whose files could not be made.
+    files: BTreeMap<String, Option<[BufWriter<File>; 2]>>,
     handed_on: Instant,
 }
 
@@ -176,26 +206,30 @@ impl Writer {
         Self { progress, files: BTreeMap::new(), handed_on: Instant::now() }
     }
 
-    /// Write the line of one message of a topic. The topic's file is made for its first, with
-    /// the `heading` that is asked for then.
-    pub fn write(&mut self, topic: &str, heading: impl FnOnce() -> String, line: &str) {
+    /// Write one message of a topic: the line of its numbers, and its bytes. The topic's files
+    /// are made for its first: the one of lines begins with the heading that `about` gives
+    /// then, and what `about` says the bytes are is the third file.
+    pub fn write(&mut self, topic: &str, about: impl FnOnce() -> (String, String), line: &str, bytes: &[u8]) {
         if self.progress.problem.is_some() {
             return;
         }
         if !self.files.contains_key(topic) {
-            let path = self.progress.folder.join(file_of(topic));
-            let made = File::create(&path).map(BufWriter::new).and_then(|mut file| {
-                writeln!(file, "{}", heading())?;
-                Ok(file)
-            });
+            let within = |name: String| self.progress.folder.join(name);
+            let made = (|| {
+                let (heading, said) = about();
+                let mut lines = BufWriter::new(File::create(within(file_of(topic)))?);
+                writeln!(lines, "{heading}")?;
+                std::fs::write(within(about_of(topic)), said)?;
+                Ok::<_, std::io::Error>([lines, BufWriter::new(File::create(within(bytes_of(topic)))?)])
+            })();
             if let Err(error) = &made {
-                self.progress.problem = Some(format!("{} could not be written: {error}", path.display()));
+                self.progress.problem = Some(format!("the files of {topic} could not be written: {error}"));
             }
             self.progress.topics += usize::from(made.is_ok());
             self.files.insert(topic.to_owned(), made.ok());
         }
-        if let Some(Some(file)) = self.files.get_mut(topic) {
-            match writeln!(file, "{line}") {
+        if let Some(Some([lines, messages])) = self.files.get_mut(topic) {
+            match writeln!(lines, "{line}").and_then(|()| messages.write_all(bytes)) {
                 Ok(()) => self.progress.messages += 1,
                 Err(error) => self.progress.problem = Some(format!("the recording could not be written: {error}")),
             }
@@ -206,7 +240,7 @@ impl Writer {
     pub fn hand_on(&mut self, now: bool) {
         if now || self.handed_on.elapsed() >= HANDED_ON {
             self.handed_on = Instant::now();
-            for file in self.files.values_mut().flatten() {
+            for file in self.files.values_mut().flatten().flatten() {
                 _ = file.flush();
             }
         }

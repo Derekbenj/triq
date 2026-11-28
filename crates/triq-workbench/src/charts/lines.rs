@@ -320,10 +320,14 @@ pub(super) fn lines(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>, now:
         corner(ui, area, Layout::bottom_up(Align::Max), written(bottom));
     }
 
-    // Under the pointer: what each line was at that time, if it has a point within a second of it.
+    // Under the pointer, two lines that cross there: one up the chart at that time, and one
+    // across it at that value. Beside it: what each line was at that time, if it has a point
+    // within a second of it, when that was, and the value the pointer is level with.
     if let Some(pointer) = hovered.filter(|_| !drawn.dragged()) {
-        let at = since + across(pointer) * seconds;
-        painter.vline(pointer.x, area.y_range(), Stroke::new(1.0, ui.visuals().weak_text_color()));
+        let (at, level) = (since + across(pointer) * seconds, low + along(pointer) * (high - low));
+        let crossing = Stroke::new(1.0, ui.visuals().weak_text_color());
+        painter.vline(pointer.x, area.y_range(), crossing);
+        painter.hline(area.x_range(), pointer.y, crossing);
         drawn.on_hover_ui_at_pointer(|ui| {
             for (line, points) in chart.lines.iter().zip(&lines) {
                 let nearest = points.iter().min_by(|a, b| (a.0 - at).abs().total_cmp(&(b.0 - at).abs()));
@@ -335,6 +339,7 @@ pub(super) fn lines(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>, now:
                 None => ui.weak(format!("{:.1} s ago", until - at)),
                 Some(pause) => ui.weak(format!("{:.1} s before the pause", pause - at)),
             };
+            ui.weak(format!("level with {}", written(level)));
         });
     }
 }

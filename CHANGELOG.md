@@ -2,6 +2,17 @@
 
 ## Not yet released
 
+- **A recording keeps every message as it was sent, and is of the outputs that are chosen if
+  that is asked.** Beside the file of a topic's numbers there are two more: `.raw`, the bytes
+  of its messages one after another, and `.json`, what those bytes are. So anything is
+  recorded, whatever it holds, with nothing that knows its type: a topic of pictures is its
+  pixels, frame after frame, and a film is made of them afterwards (the README has the
+  `ffmpeg` line). Before, a topic was written as its numbers alone, and one with no numbers
+  not at all. And the recorder has a third choice beside what is on the charts and
+  everything: the outputs that are chosen, by `record this` under each output in the list of
+  numbers, or by `triq change workbench/recorder '{"what": "chosen", "chosen": [...]}'`.
+- **Two lines cross under the pointer on a chart.** One up the chart at that time, as before,
+  and now one across it at that value, which is said beside the pointer with the rest.
 - **A chart's values are steady, scaled by hand, or snapped; a grid can be drawn; and every
   chart is held still by itself.** A chart of numbers over time reaches from one round value to
   another that take in what it shows, widens for a value that would go outside, and does not

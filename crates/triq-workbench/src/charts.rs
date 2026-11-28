@@ -391,7 +391,8 @@ impl Charts {
         match (self.recorder.recording, &self.recording_to) {
             (true, None) => {
                 let folder = recording::folder_for(&recording::at_home(&self.recorder.folder), &self.recorder.name);
-                signals.record(Some(Recording { folder: folder.clone(), what: self.recorder.what }));
+                let (what, chosen) = (self.recorder.what, self.recorder.chosen.clone());
+                signals.record(Some(Recording { folder: folder.clone(), what, chosen }));
                 self.recording_to = Some(folder);
             }
             (false, Some(_)) => {
@@ -414,7 +415,23 @@ impl Charts {
                     .on_hover_text("Every message of each topic that has a number on a chart");
                 ui.radio_value(&mut told.what, What::All, "everything that is sent on this machine")
                     .on_hover_text("Every message of every topic there is: all of them are read for it");
+                ui.radio_value(&mut told.what, What::Chosen, "the outputs that are chosen").on_hover_text(
+                    "Every message of each output that has `record this` pressed in the list of numbers",
+                );
             });
+            // Which those are, each with a button that takes it out again.
+            if told.what == What::Chosen {
+                ui.horizontal_wrapped(|ui| {
+                    if told.chosen.is_empty() {
+                        ui.weak("None is chosen: press `record this` under an output in the list of numbers.");
+                    }
+                    let taken_out = |output: &String| {
+                        let about = "Take this output out of what is recorded";
+                        !ui.small_button(format!("{output} ×")).on_hover_text(about).clicked()
+                    };
+                    told.chosen.retain(taken_out);
+                });
+            }
             ui.horizontal(|ui| {
                 let label = ui.weak("Called");
                 let name =
@@ -441,7 +458,7 @@ impl Charts {
                 }
             });
         });
-        ui.weak("A recording is a folder of its own, with a file for each topic: a line for each message, with when it was sent and its numbers.");
+        ui.weak("A recording is a folder of its own, with three files for each topic: a line for each message, with when it was sent and its numbers; the bytes of its messages as they were sent, one after another; and what those bytes are.");
     }
 
     /// Every chart, also one that is behind another.
@@ -473,7 +490,8 @@ impl Charts {
         let list = egui::Panel::left("numbers").default_size(300.0).size_range(NARROWEST_LIST..=most);
         // A list that is hidden has no topic open that anyone could see.
         let (chosen, only, search) = (&mut self.chosen, &mut self.only, &mut self.search);
-        let numbers = |ui: &mut Ui| list::numbers(ui, (recorded, colors), chosen, only, search);
+        let recorder = &mut self.recorder;
+        let numbers = |ui: &mut Ui| list::numbers(ui, (recorded, colors), chosen, (only, search), recorder);
         let opened = if self.listed { list.show(ui, numbers).inner } else { BTreeSet::new() };
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -502,8 +520,8 @@ impl Charts {
                     self.charts_mut().for_each(|chart| chart.hold(held.then_some(now)));
                 }
                 ui.separator();
-                let about = "Write down what comes in, for as long as this is on: into a folder of its own, a file for \
-                             each topic. It goes on while the charts are held still.";
+                let about = "Write down what comes in, for as long as this is on: into a folder of its own, with files \
+                             for each topic. It goes on while the charts are held still.";
                 ui.toggle_value(&mut self.recorder.recording, "Record").on_hover_text(about);
                 let about = "Of what the recorder records, what the recording is called, and where it is put";
                 ui.toggle_value(&mut self.choosing, "of what, and where").on_hover_text(about);

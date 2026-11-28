@@ -14,10 +14,10 @@ use charts::*;
 use egui_kittest::kittest::Queryable;
 use scene::*;
 use triq_workbench::charts::{Charts, Trace, reached, steadied};
-use triq_workbench::egui::{Modifiers, MouseWheelSource, accesskit::Role, vec2};
+use triq_workbench::egui::{self, Modifiers, MouseWheelSource, accesskit::Role, vec2};
 use triq_workbench::history::{Connection, Stat};
 use triq_workbench::signals::Signals;
-use window::{alone, double_click, drag, scroll};
+use window::{alone, double_click, drag, drawn, scroll};
 
 #[test]
 fn a_chart_fits_its_values_on_round_numbers_and_from_then_on_only_widens() {
@@ -227,6 +227,40 @@ fn a_grid_of_round_values_and_times_is_drawn_when_it_is_asked_for() -> triq::Res
     press_on(&mut harness, "Chart 1", "Grid");
     assert!(!written_on(&harness, "Chart 1", "10 s"));
     assert_eq!(reach(&harness, "Chart 1"), (20.0, 80.0));
+    Ok(())
+}
+
+#[test]
+fn two_lines_cross_under_the_pointer_and_say_when_and_how_much_that_is() -> triq::Result {
+    let _alone = alone();
+    let scene = Scene::new()?;
+    let mut harness = rated(&scene)?;
+    let room = room(&harness, "Chart 1");
+    // A quarter of the way down the chart, and three quarters of the way across it.
+    let at = room.left_top() + room.size() * vec2(0.75, 0.25);
+    harness.hover_at(at);
+    harness.run_steps(4);
+    // One line up the chart and one across it, both through the pointer, from edge to edge.
+    let thin: Vec<[egui::Pos2; 2]> = drawn(&harness)
+        .0
+        .into_iter()
+        .filter(|line| line.width == 1.0 && line.points.len() == 2 && room.expand(1.0).contains_rect(line.within))
+        .map(|line| [line.points[0], line.points[1]])
+        .collect();
+    let through = |along: fn(egui::Pos2) -> f32, across: fn(egui::Pos2) -> f32, long: f32| {
+        thin.iter().any(|[from, to]| {
+            let on_the_pointer = (across(*from) - across(at)).abs() < 0.6 && (across(*to) - across(at)).abs() < 0.6;
+            on_the_pointer && (along(*to) - along(*from)).abs() > long * 0.9
+        })
+    };
+    assert!(through(|place| place.y, |place| place.x, room.height()), "a line up the chart: {thin:?}");
+    assert!(through(|place| place.x, |place| place.y, room.width()), "and one across it: {thin:?}");
+    // Beside the pointer: what each line was then, when that was, and the value the pointer is
+    // level with. The chart reaches from 20 to 80, and the pointer is a quarter of the way down.
+    let level = harness.query_all_by_label_contains("level with").next().expect("what the pointer is level with");
+    let value: f64 = words(&level).rsplit(' ').next().and_then(|value| value.parse().ok()).expect("a value");
+    assert!((63.0..67.5).contains(&value), "{value}");
+    assert!(harness.query_all_by_label_contains("s ago").count() >= 2, "and when that was");
     Ok(())
 }
 

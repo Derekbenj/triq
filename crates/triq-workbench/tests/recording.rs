@@ -1,13 +1,34 @@
-//! Recording: while it is on, every message that comes in is written to a file of its topic,
-//! a line for each with when it was sent and its numbers. Of everything that is sent on the
-//! machine, or of what has a number on a chart.
+//! Recording: while it is on, every message that comes in is written to the files of its
+//! topic: a line for each with when it was sent and its numbers, and its bytes as they were
+//! sent, with what those are. Of everything that is sent on the machine, of what has a number on
+//! a chart, or of the outputs that are chosen.
 #[path = "support/scene.rs"]
 mod scene;
 use scene::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use triq_workbench::recording::{Recording, What, file_of, folder_for, heading, row};
+use triq::prelude::*;
+use triq_workbench::recording::{Recording, What, about_of, bytes_of, file_of, folder_for, heading, row};
 use triq_workbench::signals::{Signals, Wanted};
+
+/// What travels beside a picture: how many pixels across and down it is.
+#[derive(Debug, Clone, Copy, Default, ZeroCopySend, Fields)]
+#[repr(C)]
+#[type_name("Frame")]
+struct Frame {
+    width: u32,
+    height: u32,
+}
+
+#[derive(Ports)]
+struct CameraPorts {
+    image: Output<[u8], Frame>,
+}
+
+/// A recording of everything, of what is on the charts, or of some outputs, into a folder.
+fn recording(folder: &std::path::Path, what: What, chosen: &[&String]) -> Recording {
+    Recording { folder: folder.to_owned(), what, chosen: chosen.iter().map(|output| (*output).clone()).collect() }
+}
 
 fn pose(x: f32) -> Pose {
     Pose { translation: [x, 0.0, 0.0], rotation: [0.0, 0.0, 0.0, 1.0] }
@@ -34,6 +55,11 @@ fn a_recording_is_files_of_lines_that_other_programs_read() {
     // A file for each topic, called by it: a name that is one file's, whatever is in the topic's.
     assert_eq!(file_of("robot/imu/pose"), "robot.imu.pose.csv");
     assert_eq!(file_of("a topic: of/another program"), "a_topic__of.another_program.csv");
+    // Beside it, the bytes of its messages, and what those are.
+    assert_eq!(
+        (bytes_of("robot/imu/pose"), about_of("robot/imu/pose")),
+        ("robot.imu.pose.raw".into(), "robot.imu.pose.json".into())
+    );
     // Its first line names the columns: when a message was sent, and each of its numbers.
     let names = ["translation[0]".to_owned(), "header.width".to_owned(), "odd, name".to_owned()];
     assert_eq!(heading(&names), "time,translation[0],header.width,\"odd, name\"");
@@ -72,7 +98,7 @@ fn every_message_that_comes_in_is_written_while_a_recording_is_on() -> triq::Res
     assert!(signals.recording().is_none());
 
     // Everything on the machine: nothing needs to be watched for it. The workbench reads what it records.
-    signals.record(Some(Recording { folder: folder.clone(), what: What::All }));
+    signals.record(Some(recording(&folder, What::All, &[])));
     assert!(wait_for(|| scene.imu.pose.subscribers() == 2), "the sensor is read");
     assert!(wait_for(|| signals.recording().is_some()));
     for x in 1..=20 {
@@ -120,7 +146,7 @@ fn a_recording_of_what_is_on_the_charts_has_those_topics_alone() -> triq::Result
     signals.watch(on_a_chart);
     assert!(wait_for(|| signals.watched(&sensor).is_some() && signals.watched(&smooth).is_some()));
     let folder = nowhere("charts").join("some");
-    signals.record(Some(Recording { folder: folder.clone(), what: What::Charts }));
+    signals.record(Some(recording(&folder, What::Charts, &[])));
     assert!(wait_for(|| signals.recording().is_some()));
     let written = wait_for(|| {
         scene.imu.pose.send(pose(3.0)).expect("send");
@@ -143,7 +169,100 @@ fn a_recording_of_what_is_on_the_charts_has_those_topics_alone() -> triq::Result
     assert!(wait_for(|| signals.recording().is_none()));
     let file = folder.with_file_name("a-file");
     std::fs::write(&file, "in the way").unwrap();
-    signals.record(Some(Recording { folder: file.join("under"), what: What::Charts }));
+    signals.record(Some(recording(&file.join("under"), What::Charts, &[])));
     assert!(wait_for(|| signals.recording().is_some_and(|recording| recording.problem.is_some())));
+    Ok(())
+}
+
+#[test]
+fn the_bytes_of_every_message_are_written_as_they_were_sent_with_what_they_are() -> triq::Result {
+    let scene = Scene::new()?;
+    let camera: CameraPorts = scene.robot.attach("camera")?;
+    let (sensor, image) = (format!("{}/imu/pose", scene.robot.name()), format!("{}/camera/image", scene.robot.name()));
+    let signals = Signals::start()?;
+    let listed = |name: &String| signals.topics().iter().any(|topic| topic.name == *name);
+    assert!(wait_for(|| listed(&sensor) && listed(&image)), "the topics are listed");
+    let folder = nowhere("bytes").join("as-sent");
+    signals.record(Some(recording(&folder, What::All, &[])));
+    assert!(wait_for(|| scene.imu.pose.subscribers() == 2 && camera.image.subscribers() == 1), "both are read");
+    for x in 1..=5 {
+        scene.imu.pose.send(pose(x as f32))?;
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    // Two pictures, of two pixels and of three, four bytes to a pixel: lists of different lengths.
+    camera.image.send_slice_with(&[1, 2, 3, 4, 5, 6, 7, 8], Frame { width: 2, height: 1 })?;
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    camera.image.send_slice_with(&[9; 12], Frame { width: 1, height: 3 })?;
+    let rows = |topic: &str| recorded(&folder, topic).map_or(0, |(_, rows)| rows.len());
+    assert!(wait_for(|| rows(&sensor) == 5 && rows(&image) == 2), "{:?}", signals.recording());
+    signals.record(None);
+    assert!(wait_for(|| signals.recording().is_none()));
+
+    // The bytes of a topic's messages, one after another with nothing between: a message that
+    // is no list is always as many, so the fifth begins four of them in.
+    let bytes = std::fs::read(folder.join(bytes_of(&sensor)))?;
+    assert_eq!(bytes.len(), 5 * size_of::<Pose>());
+    let first_number = |message: &[u8]| f32::from_ne_bytes(*message.first_chunk().expect("four bytes"));
+    assert_eq!(bytes.chunks(size_of::<Pose>()).map(first_number).collect::<Vec<_>>(), [1.0, 2.0, 3.0, 4.0, 5.0]);
+    // Pictures are their pixels, as a program that makes a film of them takes them.
+    let pixels = std::fs::read(folder.join(bytes_of(&image)))?;
+    assert_eq!(pixels, [&[1, 2, 3, 4, 5, 6, 7, 8][..], &[9; 12][..]].concat());
+    // The file of lines has a line for each message, in the same order: there, how long each
+    // list is says where its bytes begin and end, and what was beside it is written out.
+    let (heading, lines) = recorded(&folder, &image).expect("its file of lines");
+    assert_eq!(heading, "time,length,[0],header.width,header.height");
+    let numbers: Vec<&[f64]> = lines.iter().map(|line| &line[1..]).collect();
+    assert_eq!(numbers, [[8.0, 1.0, 2.0, 1.0], [12.0, 9.0, 1.0, 3.0]]);
+
+    // And a third file says what the bytes are, for a program that was not built with the type:
+    // the topic, what a message is called and how many bytes it is, whether a message is a
+    // list of those, and where its numbers lie, and those of what travels beside it.
+    let about = |topic: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(folder.join(about_of(topic))).expect("the file")).expect("JSON")
+    };
+    let (pose, picture) = (about(&sensor), about(&image));
+    assert_eq!((pose["topic"].as_str(), pose["message"].as_str()), (Some(sensor.as_str()), Some("Pose")));
+    assert_eq!((pose["list"].as_bool(), pose["size"].as_u64()), (Some(false), Some(size_of::<Pose>() as u64)));
+    assert_eq!(pose["numbers"][1], serde_json::json!({ "name": "translation[1]", "at": 4, "kind": "F32" }));
+    assert_eq!(pose["numbers"].as_array().map(Vec::len), Some(7));
+    assert_eq!(
+        (picture["message"].as_str(), picture["list"].as_bool(), picture["size"].as_u64()),
+        (Some("u8"), Some(true), Some(1))
+    );
+    let beside: Vec<(&str, &str)> = picture["header"]
+        .as_array()
+        .expect("what is beside a picture")
+        .iter()
+        .map(|number| (number["name"].as_str().unwrap(), number["kind"].as_str().unwrap()))
+        .collect();
+    assert_eq!(beside, [("width", "U32"), ("height", "U32")]);
+    Ok(())
+}
+
+#[test]
+fn a_recording_of_the_outputs_that_are_chosen_has_those_alone() -> triq::Result {
+    let scene = Scene::new()?;
+    let (sensor, smooth) =
+        (format!("{}/imu/pose", scene.robot.name()), format!("{}/smoother/smooth", scene.robot.name()));
+    let signals = Signals::start()?;
+    assert!(wait_for(|| signals.topics().iter().any(|topic| topic.name == sensor)), "the topic is listed");
+    // Nobody looks at it: it is on no chart, and not open in the list. It is read for the recording.
+    let folder = nowhere("chosen").join("one");
+    signals.record(Some(recording(&folder, What::Chosen, &[&sensor])));
+    assert!(wait_for(|| scene.imu.pose.subscribers() == 2), "the sensor is read");
+    let written = wait_for(|| {
+        scene.imu.pose.send(pose(6.0)).expect("send");
+        recorded(&folder, &sensor).is_some_and(|(_, rows)| rows.len() >= 5)
+    });
+    assert!(written, "{:?}", signals.recording());
+    // Its three files, and nothing of what the filter makes of it, which was not chosen.
+    let mut files: Vec<String> =
+        std::fs::read_dir(&folder)?.flatten().map(|file| file.file_name().to_string_lossy().into_owned()).collect();
+    files.sort();
+    assert_eq!(files, [file_of(&sensor), about_of(&sensor), bytes_of(&sensor)]);
+    assert!(recorded(&folder, &smooth).is_none());
+    assert_eq!(signals.recording().unwrap().topics, 1);
+    signals.record(None);
+    assert!(wait_for(|| signals.recording().is_none() && scene.imu.pose.subscribers() == 1), "and is let go of");
     Ok(())
 }

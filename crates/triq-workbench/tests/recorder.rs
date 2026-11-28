@@ -142,7 +142,8 @@ fn a_triq_command_tells_the_recorder_what_its_button_does() -> triq::Result {
     let (mut reach, mut charts) = (Reach::open_as(&name)?, Charts::default());
     reach.sync(&mut charts, None);
     assert_eq!(reach.name(), name);
-    let usual = json!({ "recording": false, "what": "charts", "folder": "~/triq-recordings", "name": "" });
+    let usual =
+        json!({ "recording": false, "what": "charts", "folder": "~/triq-recordings", "name": "", "chosen": [] });
     assert_eq!(settings_of(&name), Some(usual));
 
     // As `triq change workbench/recorder '{"recording": true, "name": "by-command"}'` asks it:
@@ -189,7 +190,9 @@ fn a_triq_command_tells_the_recorder_what_its_button_does() -> triq::Result {
 #[test]
 fn that_it_records_is_not_kept_for_the_next_run() {
     let mut charts = Charts::default();
-    let told = Recorder { recording: true, what: What::All, folder: "/somewhere".to_owned(), name: "kept".to_owned() };
+    let chosen = ["robot/imu/pose".to_owned()].into();
+    let (folder, name) = ("/somewhere".to_owned(), "kept".to_owned());
+    let told = Recorder { recording: true, what: What::Chosen, folder, name, chosen };
     charts.set_recorder(told.clone());
     let kept = serde_json::to_string(&charts).expect("the charts as they are kept");
     let again: Charts = serde_json::from_str(&kept).expect("the charts as they were kept");
@@ -236,5 +239,69 @@ fn the_workbench_records_at_a_command_whether_its_charts_are_drawn_or_not() -> t
     let reported = triq::Remote::open(&name)?.inventory()?;
     let recorder = reported.nodes.iter().find(|node| node.name == "recorder").expect("its recorder");
     assert!(recorder.outputs[0].port.name == "written" && recorder.outputs[0].sent > 0, "{:?}", recorder.outputs);
+    Ok(())
+}
+
+#[test]
+fn an_output_is_chosen_for_the_recorder_in_the_list_of_numbers_or_by_a_command() -> triq::Result {
+    use serde_json::json;
+    let _alone = alone();
+    let scene = Scene::new()?;
+    let (sensor, smooth) =
+        (format!("{}/imu/pose", scene.robot.name()), format!("{}/smoother/smooth", scene.robot.name()));
+    let mut harness = arranging(&scene, Charts::default())?;
+    let location = nowhere("chosen");
+    harness.state_mut().charts.set_recorder(Recorder {
+        folder: location.display().to_string(),
+        name: "picked".to_owned(),
+        ..Recorder::default()
+    });
+
+    // Every output in the list has a button that chooses it for the recorder. Pressed, the
+    // recorder records what is chosen: that output, and no other.
+    unfold(&mut harness, &sensor);
+    let on = |harness: &Window<'_>, output: &str| {
+        // The button under the output's own name: the nearest below it.
+        let name = harness.query_all_by_label(output).min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
+        let under = name.expect("the output in the list").rect().bottom();
+        let buttons = harness.query_all_by_role_and_label(Role::Button, "record this");
+        let below = buttons.filter(|button| button.rect().top() >= under - 1.0);
+        below.min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).expect("its button").rect().center()
+    };
+    let at = on(&harness, &sensor);
+    click(&mut harness, at, egui::PointerButton::Primary);
+    harness.run_steps(3);
+    let told = harness.state().charts.recorder();
+    assert_eq!((told.what, told.chosen.iter().collect::<Vec<_>>()), (What::Chosen, vec![&sensor]));
+
+    // What is beside the recorder's button says which are chosen, and takes one out again.
+    harness.get_by_label("of what, and where").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("the outputs that are chosen").is_some());
+    harness.get_by_role_and_label(Role::Button, format!("{sensor} ×").as_str()).click();
+    harness.run_steps(3);
+    assert!(harness.state().charts.recorder().chosen.is_empty());
+    let at = on(&harness, &sensor);
+    click(&mut harness, at, egui::PointerButton::Primary);
+    harness.run_steps(3);
+
+    // Recorded, it has the files of that output alone.
+    harness.get_by_label("Record").click();
+    harness.run_steps(3);
+    let folder = location.join("picked");
+    let came = wait_for(|| {
+        scene.imu.pose.send(pose(2.0)).expect("send");
+        harness.step();
+        written(&folder, &sensor).is_some_and(|messages| messages >= 3)
+    });
+    assert!(came, "{:?}", harness.state().signals.recording());
+    assert!(written(&folder, &smooth).is_none());
+    harness.get_by_label("Record").click();
+    harness.run_steps(3);
+    assert!(wait_for(|| harness.state().signals.recording().is_none()));
+
+    // A command chooses as the buttons do: as `triq change workbench/recorder` sends it.
+    let asked: Recorder = serde_json::from_value(json!({ "what": "chosen", "chosen": [smooth] })).expect("settings");
+    assert_eq!((asked.what, asked.chosen.len(), asked.recording), (What::Chosen, 1, false));
     Ok(())
 }

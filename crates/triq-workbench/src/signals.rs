@@ -92,7 +92,8 @@ impl Signals {
     }
 
     /// Write down what comes in from now on, or stop doing so. A recording is of every topic
-    /// on the machine, which are all read for it, or of the topics that have a number on a chart.
+    /// on the machine, which are all read for it; of the topics that have a number on a chart;
+    /// or of the outputs that were chosen, which are read for it too.
     pub fn record(&self, recording: Option<Recording>) {
         self.shared.state.lock().unwrap().recording = recording;
     }
@@ -170,6 +171,8 @@ struct Open {
     numbers: Vec<(String, Place)>,
     /// Whether triq's stamp is beside every message, with the time it was sent.
     stamped: bool,
+    /// What its messages are, for whoever reads a recording of their bytes: as JSON.
+    about: String,
 }
 
 /// Where a number is taken from.
@@ -185,7 +188,8 @@ impl Open {
         let tap = match taps.open(name) {
             Ok(tap) => tap,
             Err(problem) => {
-                return Self { tap: None, problem: Some(problem.to_string()), numbers: Vec::new(), stamped: false };
+                let (problem, numbers) = (Some(problem.to_string()), Vec::new());
+                return Self { tap: None, problem, numbers, stamped: false, about: String::new() };
             }
         };
         // A triq output is called `runtime/node/port`, and its runtime knows what its messages hold.
@@ -195,6 +199,17 @@ impl Open {
         };
         let (slice, size, stamped) = (tap.topic().slice, tap.topic().size, layout.is_some());
         let layout = layout.unwrap_or_default();
+        // What a message is called and how many bytes one is, whether a message is a list of
+        // them, and where the numbers lie: in a message, and in what travels beside it.
+        let about = serde_json::json!({
+            "topic": name,
+            "message": tap.topic().message,
+            "size": size,
+            "list": slice,
+            "numbers": layout.payload,
+            "header": layout.header,
+        });
+        let about = serde_json::to_string_pretty(&about).unwrap_or_default();
         let mut numbers = Vec::new();
         if slice {
             numbers.push(("length".to_owned(), Place::Length(size.max(1))));
@@ -211,11 +226,12 @@ impl Open {
         for field in layout.header {
             numbers.push((format!("header.{}", field.name), Place::Beside(field)));
         }
-        Self { tap: Some(tap), problem: None, numbers, stamped }
+        Self { tap: Some(tap), problem: None, numbers, stamped, about }
     }
 
-    /// The oldest message that is waiting: when it was sent, and its numbers.
-    fn take(&self) -> Option<(f64, Vec<Option<f64>>)> {
+    /// The oldest message that is waiting: when it was sent, its numbers, and, if they are
+    /// to be `kept`, its bytes as they are.
+    fn take(&self, kept: bool) -> Option<(f64, Vec<Option<f64>>, Vec<u8>)> {
         let read = |beside: &[u8], message: &[u8]| {
             let sent = Stamp::read(beside).filter(|_| self.stamped).map(|stamp| stamp.sent_ns as f64 / 1e9);
             let value = |place: &Place| match place {
@@ -223,8 +239,9 @@ impl Open {
                 Place::Beside(field) => field.read(beside),
                 Place::Length(size) => Some((message.len() / size) as f64),
             };
+            let bytes = if kept { message.to_vec() } else { Vec::new() };
             // A topic that is not triq's has no stamp: its messages are placed when they are read.
-            (sent.unwrap_or_else(now), self.numbers.iter().map(|(_, place)| value(place)).collect())
+            (sent.unwrap_or_else(now), self.numbers.iter().map(|(_, place)| value(place)).collect(), bytes)
         };
         self.tap.as_ref()?.take(read).ok().flatten()
     }
@@ -271,28 +288,37 @@ fn read(taps: &Taps, shared: &Shared) {
             }
             written = recording.map(|recording| (recording.clone(), Writer::begin(&recording)));
         }
-        // What is read is what is wanted and, while everything is recorded, every topic there is.
+        // What is read is what is wanted; while everything is recorded, every topic there is;
+        // and while what was chosen is recorded, that.
         let all = written.as_ref().is_some_and(|(recording, _)| recording.what == What::All);
-        let mut read: BTreeSet<&String> = wanted.keys().collect();
+        let chosen = written.as_ref().filter(|(recording, _)| recording.what == What::Chosen);
+        let chosen = chosen.map_or(BTreeSet::new(), |(recording, _)| recording.chosen.clone());
+        let mut read: BTreeSet<&String> = wanted.keys().chain(&chosen).collect();
         read.extend(topics.iter().filter(|_| all));
         // Stop reading what is no longer wanted, and start on what is new.
         open.retain(|topic, _| read.contains(topic));
         for topic in read.into_iter().filter(|topic| !open.contains_key(*topic)).collect::<Vec<_>>() {
             open.insert(topic.clone(), Open::new(taps, topic));
         }
+        // Recorded, every message of a topic is written: of every topic, of those that have a
+        // number on a chart, or of those that were chosen. Their bytes are kept for that.
+        let charted = |topic: &String| wanted.get(topic).is_some_and(|numbers| !numbers.is_empty());
+        let recorded = |topic: &String| written.is_some() && (all || chosen.contains(topic) || charted(topic));
+        let recorded: Vec<bool> = open.keys().map(recorded).collect();
         // Take what is waiting, without holding up the window, and then hand it over.
-        let waiting = |open: &Open| std::iter::from_fn(|| open.take()).take(AT_ONCE).collect::<Vec<_>>();
-        let taken: Vec<_> = open.values().map(waiting).collect();
+        let waiting =
+            |(open, kept): (&Open, &bool)| std::iter::from_fn(|| open.take(*kept)).take(AT_ONCE).collect::<Vec<_>>();
+        let taken: Vec<_> = open.values().zip(&recorded).map(waiting).collect();
         let mut state = shared.state.lock().unwrap();
         state.read.retain(|topic, _| wanted.contains_key(topic) && open.contains_key(topic));
-        for ((topic, open), messages) in open.iter().zip(taken) {
-            // Recorded, every message of a topic is a line of its file: of every topic, or of
-            // those that have a number on a chart. One with no numbers has nothing to write.
-            let charted = wanted.get(topic).is_some_and(|numbers| !numbers.is_empty());
-            if let Some((_, writer)) = written.as_mut().filter(|_| (all || charted) && !open.numbers.is_empty()) {
-                let names = || open.numbers.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
-                for (sent, values) in &messages {
-                    writer.write(topic, || recording::heading(&names()), &recording::row(*sent, values));
+        for (((topic, open), messages), recorded) in open.iter().zip(taken).zip(recorded) {
+            if let Some((_, writer)) = written.as_mut().filter(|_| recorded) {
+                let about = || {
+                    let names = open.numbers.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+                    (recording::heading(&names), open.about.clone())
+                };
+                for (sent, values, bytes) in &messages {
+                    writer.write(topic, about, &recording::row(*sent, values), bytes);
                 }
             }
             // What is read for the recording alone is nothing the window is shown.
@@ -302,7 +328,7 @@ fn read(taps: &Taps, shared: &Shared) {
             let (watched, lines) = state.read.entry(topic.clone()).or_insert_with(|| (open.watched(), Lines::new()));
             // Only the numbers that are on a chart have a past.
             lines.retain(|number, _| wanted[topic].contains(number));
-            for (sent, values) in messages {
+            for (sent, values, _) in messages {
                 for ((name, latest), value) in watched.numbers.iter_mut().zip(values) {
                     *latest = value;
                     if let (Some(value), true) = (value, wanted[topic].contains(name)) {
