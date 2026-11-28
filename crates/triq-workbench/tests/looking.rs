@@ -45,7 +45,7 @@ fn a_chart_that_is_paused_stays_where_it_is_and_is_looked_around_in() -> triq::R
     assert!(written_on(&harness, "Chart 1", "30 s ago") && written_on(&harness, "Chart 1", "now"));
 
     // Paused, it ends at the pause, also when time has gone on.
-    harness.get_by_label("Pause").click();
+    harness.get_by_role_and_label(Role::Button, "Pause").click();
     harness.run_steps(3);
     harness.state_mut().now = began + 10.0;
     harness.run_steps(3);
@@ -80,7 +80,7 @@ fn a_chart_that_is_paused_stays_where_it_is_and_is_looked_around_in() -> triq::R
     assert_eq!(edges(&harness, "Chart 1"), (20.0, 5.0));
 
     // Let go, it ends at the present again, and shows as much of the past as before.
-    harness.get_by_label("Pause").click();
+    harness.get_by_role_and_label(Role::Button, "Pause").click();
     harness.run_steps(3);
     assert!(written_on(&harness, "Chart 1", "30 s ago") && written_on(&harness, "Chart 1", "now"));
     Ok(())

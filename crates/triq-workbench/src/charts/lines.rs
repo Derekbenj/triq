@@ -7,8 +7,9 @@
 //! view to the highest, whatever those are.
 //!
 //! The pointer looks around in a chart: the wheel zooms its values, and with Shift held its
-//! time; a pinch zooms both; two fingers on a trackpad, or a drag, carry it. A chart that goes
-//! on ends at the present, so it is carried through time only while the charts are held still.
+//! time; with Ctrl held, or ⌘, whatever scrolls zooms the values; a pinch zooms both; two
+//! fingers on a trackpad, or a drag, carry it. A chart that goes on ends at the present, so it
+//! is carried through time only while it is held still.
 use super::pen::{self, Pen};
 use super::view::{marks, round_step, tick};
 use super::{Carried, Chart, Kind, Recorded, carried, held_over, mark};
@@ -179,36 +180,33 @@ fn ago(seconds: f64) -> String {
 /// What the pointer asks of the chart it is over: how far it carries it, in points of the
 /// screen, and how much nearer it wants its values and its time. The wheel zooms the values,
 /// and with Shift held the time; a pinch zooms both. Two fingers on a trackpad carry the
-/// chart, and so does a drag. Where the system does not say what it is that scrolls, it is
-/// taken for a wheel.
+/// chart, and so does a drag. With Ctrl held, or ⌘, whatever scrolls zooms the values and
+/// nothing else: a trackpad has no wheel. Where the system does not say what it is that
+/// scrolls, it is taken for a wheel.
 fn asked(input: &egui::InputState, dragged: egui::Vec2) -> (egui::Vec2, f32, f32) {
-    let (scrolled, pinched) = (input.smooth_scroll_delta, input.zoom_delta());
+    let (scrolled, pinched, held) = (input.smooth_scroll_delta, input.zoom_delta(), input.modifiers);
     let fingers = matches!(input.scroll_source(), Some(MouseWheelSource::Trackpad | MouseWheelSource::Momentum));
-    match (input.modifiers.shift, fingers) {
-        // Some systems turn the wheel sideways while Shift is held.
-        (true, _) => (dragged, pinched, pinched * ((scrolled.x + scrolled.y) / ZOOM).exp()),
-        (false, true) => (dragged + scrolled, pinched, pinched),
-        (false, false) => (dragged, pinched * (scrolled.y / ZOOM).exp(), pinched),
+    // Some systems turn the wheel sideways while a key is held, and some make a pinch of it.
+    let turned = ((scrolled.x + scrolled.y) / ZOOM).exp();
+    match (held.ctrl || held.command, held.shift, fingers) {
+        (true, ..) => (dragged, pinched * turned, 1.0),
+        (_, true, _) => (dragged, pinched, pinched * turned),
+        (_, _, true) => (dragged + scrolled, pinched, pinched),
+        _ => (dragged, pinched * (scrolled.y / ZOOM).exp(), pinched),
     }
 }
 
 /// The lines of a chart of numbers over time, which ends at `now`: the present, or the moment
-/// the charts were held still at, which is `paused` then. It says at its right edge the value
-/// at its top and the one at its bottom, and under it when its left and its right edge are.
-/// With a `grid`, it has lines across it at round values and up it at round times instead,
-/// each with its number.
+/// the chart was held still at. It says at its right edge the value at its top and the one at
+/// its bottom, and under it when its left and its right edge are. With its grid, it has lines
+/// across it at round values and up it at round times instead, each with its number.
 ///
 /// From which value to which it reaches is as the chart was scaled by hand; or else, where
-/// the charts `snap`, from the lowest in view to the highest; or else steady. The largest is
-/// at the top, or at the bottom if its axis is reversed. What the pointer does to the chart is
-/// what it shows from the next frame on.
-pub(super) fn lines(
-    ui: &mut Ui,
-    chart: &mut Chart,
-    recorded: Recorded<'_>,
-    (now, paused): (f64, Option<f64>),
-    (grid, snap): (bool, bool),
-) {
+/// it snaps, from the lowest in view to the highest; or else steady. The largest is at the
+/// top, or at the bottom if its axis is reversed. What the pointer does to the chart is what
+/// it shows from the next frame on.
+pub(super) fn lines(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>, now: f64) {
+    let (paused, grid, snap) = (chart.paused, chart.grid, chart.snap);
     let (whole, drawn) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     // The drawing is called by the chart's name, for whoever cannot see it.
     let name = chart.name();

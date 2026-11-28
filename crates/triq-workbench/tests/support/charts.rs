@@ -168,11 +168,20 @@ pub fn history(scene: &Scene) -> triq::Result<History> {
     Ok(history)
 }
 
-/// Press the button over the charts that has every chart reach from the lowest value in view
-/// to the highest, or lets go of it. A chart then says exactly what is in view, at its top and
-/// at its bottom.
+/// Press a button that is written on a chart: each chart has its own.
+pub fn press_on(harness: &mut Window<'_>, chart: &str, button: &str) {
+    let room = room(harness, chart);
+    let on_the_chart = |button: &Node<'_>| room.contains(button.rect().center());
+    let found = harness.query_all_by_role_and_label(Role::Button, button).find(on_the_chart);
+    found.unwrap_or_else(|| panic!("{chart} has no button {button:?}")).click();
+    harness.run_steps(3);
+}
+
+/// Press `Snap` on every chart there is: each then reaches from the lowest value in view to
+/// the highest, and says exactly what is in view at its top and at its bottom. Pressed again,
+/// they let go of that.
 pub fn snap(harness: &mut Window<'_>) {
-    harness.get_by_role_and_label(Role::Button, "Snap").click();
+    harness.query_all_by_role_and_label(Role::Button, "Snap").for_each(|snap| snap.click());
     harness.run_steps(3);
 }
 

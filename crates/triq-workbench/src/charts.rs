@@ -118,10 +118,20 @@ struct Chart {
     /// Whether what is drawn on it is named over it.
     #[serde(default = "Chart::named")]
     legend: bool,
+    /// The moment it was held still at, while it is: it ends there, and not at the present.
+    #[serde(skip)]
+    paused: Option<f64>,
     /// On a chart of numbers over time that is held still: from when to when it shows, once it
     /// was looked around in.
     #[serde(skip)]
     window: Option<(f64, f64)>,
+    /// On a chart of numbers over time: whether it has a grid, lines at round values and times.
+    #[serde(default)]
+    grid: bool,
+    /// And whether it reaches from the smallest value in view to the largest, and not from one
+    /// round value to another that it keeps to.
+    #[serde(default)]
+    snap: bool,
     /// On a chart of numbers over time: from which value to which it reaches, once it was
     /// scaled by hand. It stays so until the chart is told to fit again.
     #[serde(default)]
@@ -137,8 +147,21 @@ impl Chart {
         // In space a unit is as long along one axis as along another, until the chart is told otherwise.
         let view = View { equal: kind == Kind::Space, ..View::default() };
         let (lines, curves) = (Vec::new(), Vec::new());
-        let seconds = Self::usual();
-        Self { number, kind, seconds, lines, curves, view, legend: true, window: None, reach: None, steady: None }
+        Self {
+            number,
+            kind,
+            seconds: Self::usual(),
+            lines,
+            curves,
+            view,
+            legend: true,
+            paused: None,
+            window: None,
+            grid: false,
+            snap: false,
+            reach: None,
+            steady: None,
+        }
     }
 
     /// A chart names what is drawn on it until it is told not to.
@@ -153,6 +176,15 @@ impl Chart {
 
     fn name(&self) -> String {
         format!("Chart {}", self.number)
+    }
+
+    /// Hold the chart still at a moment, unless it is held already; or let it go on, with
+    /// none. Let go, it shows as much of the past as before it was looked around in.
+    fn hold(&mut self, at: Option<f64>) {
+        self.paused = at.and(self.paused.or(at));
+        if self.paused.is_none() {
+            self.window = None;
+        }
     }
 
     /// The first colour that nothing on the chart was given.
@@ -301,17 +333,6 @@ pub struct Charts {
     /// What is searched for in the list, as it is typed there.
     #[serde(skip)]
     search: String,
-    /// The moment the charts were held still at, while they are: they end there, and not at the
-    /// present, and those of numbers over time are looked around in.
-    #[serde(skip)]
-    paused: Option<f64>,
-    /// Whether the charts of numbers over time have a grid: lines at round values and times.
-    #[serde(default)]
-    grid: bool,
-    /// Whether each of them reaches from the smallest value in view to the largest, and not
-    /// from one round value to another that it keeps to.
-    #[serde(default)]
-    snap: bool,
     /// What the recorder is told. That it records is not kept for the next run.
     #[serde(default, deserialize_with = "at_rest")]
     recorder: Recorder,
@@ -339,9 +360,6 @@ impl Default for Charts {
             chosen,
             only: None,
             search: String::new(),
-            paused: None,
-            grid: false,
-            snap: false,
             recorder,
             choosing: false,
             recording_to: None,
@@ -474,27 +492,15 @@ impl Charts {
                     self.new_chart(Kind::Space);
                 }
                 ui.separator();
-                let about = "Hold the charts where they are, to look around in them: drag a chart of numbers over time \
-                             to go back in it, turn the wheel with Shift held to zoom its time about the pointer, or \
-                             set from when to when it shows. What comes in meanwhile is kept, and shown when the \
-                             charts are let go again.";
-                let mut held = self.paused.is_some();
-                if ui.toggle_value(&mut held, "Pause").on_hover_text(about).changed() {
-                    self.paused = held.then_some(now);
-                    self.charts_mut().for_each(|chart| chart.window = None);
+                // Every chart has a button of its own to be held still by. This one is for them
+                // all: it holds those that go on, at one moment, and is down while all are held.
+                let about = "Hold every chart where it is, at this one moment, to look around in them; pressed again, \
+                             they all go on. Each chart has a Pause of its own as well. What comes in meanwhile is \
+                             kept, and shown when a chart is let go again.";
+                let mut held = self.charts().next().is_some() && self.charts().all(|chart| chart.paused.is_some());
+                if ui.toggle_value(&mut held, "Pause all charts").on_hover_text(about).changed() {
+                    self.charts_mut().for_each(|chart| chart.hold(held.then_some(now)));
                 }
-                if let Some(pause) = self.paused {
-                    ui.weak(format!("held for {:.0} s: what comes in is kept", now - pause));
-                }
-                ui.separator();
-                let about = "Lines across every chart of numbers over time at round values, and up it at round times, \
-                             each with its number. Without them a chart says the value at its top and at its bottom.";
-                ui.toggle_value(&mut self.grid, "Grid").on_hover_text(about);
-                let about = "Have every chart of numbers over time reach from the lowest value in view to the highest, \
-                             at every moment. Without it a chart keeps to round values: it widens for a value that \
-                             would go outside, and does not narrow by itself. A chart that was scaled by hand stays as \
-                             it was put either way, until it is told to fit.";
-                ui.toggle_value(&mut self.snap, "Snap").on_hover_text(about);
                 ui.separator();
                 let about = "Write down what comes in, for as long as this is on: into a folder of its own, a file for \
                              each topic. It goes on while the charts are held still.";
@@ -527,10 +533,7 @@ impl Charts {
                 ui.weak("There is no chart. The buttons above make one.");
             }
             let carried = panes::Carried::of(&self.panes, ui.ctx());
-            // Held still, every chart ends at the pause.
-            let (now, paused) = (self.paused.unwrap_or(now), self.paused);
-            let scaled = (self.grid, self.snap);
-            let mut drawn = Drawn { recorded, now, paused, scaled, forward: None, moved: None, carried };
+            let mut drawn = Drawn { recorded, now, forward: None, moved: None, carried };
             self.panes.ui(&mut drawn, ui);
             if panes::tidy(&mut self.panes, &drawn.carried) {
                 ui.ctx().request_repaint();
@@ -594,15 +597,22 @@ fn before(seconds: &mut f64, least: f64) -> egui::DragValue<'_> {
     egui::DragValue::new(seconds).range(least..=History::LONGEST).speed(0.1).suffix(" s")
 }
 
-fn written_over(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>, paused: Option<f64>) {
+fn written_over(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>, now: f64) {
     // The lines pass behind what is written, and show through what it is written on.
     let backing = egui::Frame::new().fill(ui.visuals().extreme_bg_color.gamma_multiply(0.7)).inner_margin(2);
     backing.show(ui, |ui| {
         // On a chart that is too narrow for all of it, the row goes on in the next line.
         ui.horizontal_wrapped(|ui| {
+            let about = "Hold this chart where it is, to look around in it: drag a chart of numbers over time to go \
+                         back in it, turn the wheel with Shift held to zoom its time about the pointer, or set from \
+                         when to when it shows. What comes in meanwhile is kept, and shown when it is let go again.";
+            let mut held = chart.paused.is_some();
+            if ui.toggle_value(&mut held, "Pause").on_hover_text(about).changed() {
+                chart.hold(held.then_some(now));
+            }
             // A chart of numbers over time that is held says from when to when it shows, before
             // the pause, and is told there.
-            if let (Kind::Time, Some(pause)) = (chart.kind, paused) {
+            if let (Kind::Time, Some(pause)) = (chart.kind, chart.paused) {
                 let (mut from, mut to) =
                     chart.window.map_or((chart.seconds, 0.0), |(since, until)| (pause - since, pause - until));
                 let label = ui.label("From");
@@ -624,7 +634,16 @@ fn written_over(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>, paused: 
                 let seconds = egui::DragValue::new(&mut chart.seconds).range(1.0..=History::LONGEST).suffix(" s");
                 ui.add(seconds).labelled_by(label.id).on_hover_text("How much of the past this chart shows");
             }
-            if chart.kind != Kind::Time {
+            if chart.kind == Kind::Time {
+                let about = "Lines across this chart at round values, and up it at round times, each with its number. \
+                             Without them it says the value at its top and at its bottom.";
+                ui.toggle_value(&mut chart.grid, "Grid").on_hover_text(about);
+                let about = "Have this chart reach from the lowest value in view to the highest, at every moment. \
+                             Without it the chart keeps to round values: it widens for a value that would go outside, \
+                             and does not narrow by itself. Scaled by hand, it stays as it was put either way, until \
+                             it is told to fit.";
+                ui.toggle_value(&mut chart.snap, "Snap").on_hover_text(about);
+            } else {
                 let about = "One scale for every axis: a unit is as long along one as along another";
                 ui.toggle_value(&mut chart.view.equal, "1:1").on_hover_text(about);
             }
@@ -634,8 +653,9 @@ fn written_over(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>, paused: 
                 Kind::Time => (
                     "Fit values",
                     "Fit its values to what it shows again, after it was scaled by hand: the wheel zooms the values, \
-                     and with Shift held the time; a pinch zooms both; two fingers on a trackpad, or a drag, carry \
-                     the chart. Two clicks on the chart do the same as this.",
+                     and with Shift held the time; with Ctrl held, whatever scrolls zooms the values; a pinch zooms \
+                     both; two fingers on a trackpad, or a drag, carry the chart. Two clicks on the chart do the \
+                     same as this.",
                 ),
                 _ => ("Fit", "Show all there is again, after zooming with the wheel or dragging the chart"),
             };
@@ -681,11 +701,8 @@ fn written_over(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>, paused: 
 /// the cross beside it.
 struct Drawn<'a> {
     recorded: Recorded<'a>,
-    /// The present: the time at the right edge of every chart. Held still, the moment of the pause.
+    /// The present: the time at the right edge of every chart that is not held still.
     now: f64,
-    paused: Option<f64>,
-    /// Whether the charts of numbers over time have a grid, and whether they snap to what is in view.
-    scaled: (bool, bool),
     /// A chart to bring in front of those it shares its place with.
     forward: Option<TileId>,
     /// A line that was put down on a chart: the number of the chart it is on, which of that
@@ -701,14 +718,14 @@ impl Behavior<Chart> for Drawn<'_> {
             ui.set_min_size(ui.available_size());
             // The lines have the whole chart. Their names are written over them.
             let whole = ui.available_rect_before_wrap();
-            let (name, shown) = (chart.name(), (self.now - chart.seconds, self.now));
+            // Held still, a chart ends at its pause.
+            let ends = chart.paused.unwrap_or(self.now);
+            let (name, shown) = (chart.name(), (ends - chart.seconds, ends));
             match chart.kind {
-                Kind::Time => lines::lines(ui, chart, self.recorded, (self.now, self.paused), self.scaled),
+                Kind::Time => lines::lines(ui, chart, self.recorded, ends),
                 kind => curves::draw(ui, (&name, kind), &mut chart.curves, &mut chart.view, self.recorded, shown),
             }
-            ui.scope_builder(UiBuilder::new().max_rect(whole), |ui| {
-                written_over(ui, chart, self.recorded, self.paused)
-            });
+            ui.scope_builder(UiBuilder::new().max_rect(whole), |ui| written_over(ui, chart, self.recorded, self.now));
         });
         match landed.as_deref() {
             Some(Carried::Numbers(numbers)) => chart.take_in(numbers),

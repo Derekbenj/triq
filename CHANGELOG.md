@@ -2,16 +2,19 @@
 
 ## Not yet released
 
-- **A chart's values are steady, scaled by hand, or snapped; and a grid can be drawn.** A chart
-  of numbers over time reaches from one round value to another that take in what it shows,
-  widens for a value that would go outside, and does not narrow by itself. Before, its top and
-  bottom were the largest and the smallest value in view at every moment: `Snap`, in the row
-  over the charts, has them so again. The wheel zooms a chart's values and, with Shift held,
-  its time; a pinch zooms both; two fingers on a trackpad, or a drag, carry it: while the
-  charts go on as well as while they are held still. What was scaled by hand stays until `Fit
-  values`, or two clicks on the chart. `Grid` draws lines at round values and times, each with
-  its number. All of it is kept with the layout. On a chart that is held still the wheel alone
-  zoomed the time before: that takes Shift now.
+- **A chart's values are steady, scaled by hand, or snapped; a grid can be drawn; and every
+  chart is held still by itself.** A chart of numbers over time reaches from one round value to
+  another that take in what it shows, widens for a value that would go outside, and does not
+  narrow by itself. Before, its top and bottom were the largest and the smallest value in view
+  at every moment: its `Snap` has them so again. The wheel zooms a chart's values and, with
+  Shift held, its time; with Ctrl held, whatever scrolls zooms the values; a pinch zooms both;
+  two fingers on a trackpad, or a drag, carry it: while the chart goes on as well as while it
+  is held still. What was scaled by hand stays until `Fit values`, or two clicks on the chart.
+  `Grid` draws lines at round values and times, each with its number. `Pause`, `Grid`, `Snap`
+  and `Fit values` are written on every chart and are that chart's own; `Pause all charts`,
+  over them, holds them all at one moment. A chart's grid, snap and scale are kept with the
+  layout. On a chart that is held still the wheel alone zoomed the time before: that takes
+  Shift now.
 - **The workbench's charts are held still and looked around in, and what comes in is
   recorded.** `Pause` holds the charts at a moment while everything goes on being read: a chart
   of numbers over time is then dragged through time, zoomed with the wheel, or told from when

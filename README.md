@@ -862,25 +862,29 @@ and Windows, Ctrl takes the place of `Cmd`; on a Mac it works as well.
   shows, written at its right edge: the one at its top and the one at its bottom. It keeps to
   them. A value that would go outside widens it on that side, to a round value again, and it
   does not narrow by itself, so its lines do not swell and shrink as values come and go.
-  `Snap`, in the row over the charts, has every chart reach from the smallest value in view to
-  the largest instead, whatever those are at each moment.
-- The pointer scales a chart by hand, whether the charts go on or are held still. The wheel
-  zooms its values about the value under the pointer. With Shift held it zooms the time: about
-  the moment under the pointer on a chart that is held, and on one that goes on, which ends at
-  the present, it is more or less of the past. A pinch zooms both. Two fingers on a trackpad, or
-  a drag, carry the chart: up and down through its values, and a chart that is held through
-  time as well. On a system that does not say whether a wheel or fingers scroll, it is taken
-  for a wheel. A chart that was scaled by hand stays as it was put, whatever comes into view,
-  and its `Fit values` is lit: that button, or two clicks on the chart, fits it again.
-- `Grid`, in the same row, draws lines across every chart of numbers over time at round values
-  and up it at round times, each with its number: how long before the present, or before the
-  pause. The chart then says those in the place of the values at its top and bottom.
+  `Snap`, written on the chart, has that chart reach from the smallest value in view to the
+  largest instead, whatever those are at each moment.
+- The pointer scales a chart by hand, whether it goes on or is held still. The wheel zooms its
+  values about the value under the pointer. With Shift held it zooms the time: about the
+  moment under the pointer on a chart that is held, and on one that goes on, which ends at the
+  present, it is more or less of the past. With Ctrl held, or ⌘, whatever scrolls zooms the
+  values and nothing else, which is how a trackpad zooms them. A pinch zooms both. Two fingers
+  on a trackpad, or a drag, carry the chart: up and down through its values, and a chart that
+  is held through time as well. On a system that does not say whether a wheel or fingers
+  scroll, it is taken for a wheel. A chart that was scaled by hand stays as it was put,
+  whatever comes into view, and its `Fit values` is lit: that button, or two clicks on the
+  chart, fits it again.
+- `Grid`, written on the chart, draws lines across it at round values and up it at round times,
+  each with its number: how long before the present, or before the pause. The chart then says
+  those in the place of the values at its top and bottom.
 - Hover over a chart to read the value of every line at that moment. `Reverse` `y` turns the
-  chart upside down: the smallest value is at the top. `Grid`, `Snap` and what was scaled by
-  hand are kept with the layout.
-- `Pause`, in the row over the charts, holds every chart at that moment: it ends there, and not at
-  the present. Nothing else stops. The runtimes are read and the messages taken as before, and
-  what came in meanwhile is on the charts when `Pause` is pressed again.
+  chart upside down: the smallest value is at the top. Each chart's `Grid` and `Snap`, and
+  what was scaled by hand, are kept with the layout.
+- `Pause`, written on every chart, holds that chart at that moment: it ends there, and not at the
+  present, while the others go on. `Pause all charts`, in the row over them, holds every chart
+  that goes on at one moment, and pressed again lets them all go. Nothing else stops. The
+  runtimes are read and the messages taken as before, and what came in meanwhile is on a chart
+  when it is let go again.
 - A chart of numbers over time that is held is looked around in. Drag it, or carry it with two
   fingers, to go back in time, and forward again; the wheel with Shift held, or a pinch, zooms
   about the moment under the pointer; and the two boxes written on it, `From` and `to`, say how

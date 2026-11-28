@@ -1,8 +1,9 @@
 //! How a chart of numbers over time is scaled, and looked around in. Its values keep to round
 //! numbers that only widen, until it is scaled by hand or told to snap to what is in view. The
-//! wheel zooms the values, and with Shift held the time; a pinch zooms both; two fingers on a
-//! trackpad, or a drag, carry the chart. A grid of round values and times is drawn when it is
-//! asked for.
+//! wheel zooms the values, and with Shift held the time; with Ctrl held whatever scrolls zooms
+//! the values; a pinch zooms both; two fingers on a trackpad, or a drag, carry the chart. A
+//! grid of round values and times is drawn when it is asked for. Every chart has its own
+//! buttons for these, and its own to be held still by.
 #[path = "support/charts.rs"]
 mod charts;
 #[path = "support/scene.rs"]
@@ -64,10 +65,7 @@ fn rated(scene: &Scene) -> triq::Result<Window<'static>> {
 
 /// Press the button on a chart that fits its values again.
 fn fit(harness: &mut Window<'_>, chart: &str) {
-    let room = room(harness, chart);
-    let on_the_chart = |fit: &egui_kittest::Node<'_>| room.contains(fit.rect().center());
-    harness.query_all_by_role_and_label(Role::Button, "Fit values").find(on_the_chart).expect("its button").click();
-    harness.run_steps(3);
+    press_on(harness, chart, "Fit values");
 }
 
 #[test]
@@ -155,10 +153,22 @@ fn the_wheel_zooms_the_values_and_with_shift_the_time_a_pinch_both_and_two_finge
     double_click(&mut harness, at);
     assert_eq!(reach(&harness, "Chart 1"), (20.0, 80.0));
 
+    // With Ctrl held, whatever scrolls zooms the values alone: two fingers too, for a
+    // trackpad has no wheel. The time it shows is as it was.
+    let shown = past(&harness, "Chart 1");
+    scroll(&mut harness, at, fingers, vec2(0.0, 200.0), Modifiers::CTRL);
+    let (low, high) = reach(&harness, "Chart 1");
+    assert!(low > 30.0 && high < 70.0 && (20.0..24.0).contains(&(high - low)), "{low} to {high}");
+    assert_eq!(past(&harness, "Chart 1"), shown);
+    scroll(&mut harness, at, wheel, vec2(0.0, -200.0), Modifiers::CTRL);
+    let (low, high) = reach(&harness, "Chart 1");
+    assert!((58.0..62.0).contains(&(high - low)), "back as far apart as it was: {low} to {high}");
+    double_click(&mut harness, at);
+    assert_eq!(reach(&harness, "Chart 1"), (20.0, 80.0));
+
     // Held still, the wheel with Shift zooms the time about the pointer, and two fingers carry
     // the chart through it: to the right, and it shows what was earlier, for as long as before.
-    harness.get_by_label("Pause").click();
-    harness.run_steps(3);
+    press_on(&mut harness, "Chart 1", "Pause");
     let (left, right) = edges(&harness, "Chart 1");
     scroll(&mut harness, at, wheel, vec2(0.0, 100.0), Modifiers::SHIFT);
     let (nearer_left, nearer_right) = edges(&harness, "Chart 1");
@@ -186,8 +196,7 @@ fn a_grid_of_round_values_and_times_is_drawn_when_it_is_asked_for() -> triq::Res
     assert_eq!(values(&harness, "Chart 1").len(), 2);
     assert!(!written_on(&harness, "Chart 1", "10 s") && written_on(&harness, "Chart 1", "30 s ago"));
 
-    harness.get_by_role_and_label(Role::Button, "Grid").click();
-    harness.run_steps(3);
+    press_on(&mut harness, "Chart 1", "Grid");
     // Lines across it at round values, each with its value at the right edge: the larger
     // the higher, and as far from one to the next everywhere.
     let said = values(&harness, "Chart 1");
@@ -215,10 +224,53 @@ fn a_grid_of_round_values_and_times_is_drawn_when_it_is_asked_for() -> triq::Res
     }
 
     // Asked for no longer, it is gone.
-    harness.get_by_role_and_label(Role::Button, "Grid").click();
-    harness.run_steps(3);
+    press_on(&mut harness, "Chart 1", "Grid");
     assert!(!written_on(&harness, "Chart 1", "10 s"));
     assert_eq!(reach(&harness, "Chart 1"), (20.0, 80.0));
+    Ok(())
+}
+
+#[test]
+fn every_chart_is_held_still_and_has_its_grid_by_itself() -> triq::Result {
+    let _alone = alone();
+    let scene = Scene::new()?;
+    let mut harness = rated(&scene)?;
+    add(&mut harness);
+    let rate = harness.state().history.connections().next().expect("a connection").clone();
+    harness.state_mut().charts.add(2, Trace::Heard { connection: rate, stat: Stat::Rate });
+    harness.run_steps(3);
+    let says = |harness: &Window<'_>, chart: &str, words: &str| written_on(harness, chart, words);
+
+    // `Pause` on a chart holds that chart, while the other goes on: also when time has gone on.
+    press_on(&mut harness, "Chart 1", "Pause");
+    harness.state_mut().now += 3.0;
+    harness.run_steps(3);
+    assert!(says(&harness, "Chart 1", "the pause") && !says(&harness, "Chart 1", "now"));
+    assert!(says(&harness, "Chart 2", "now") && !says(&harness, "Chart 2", "the pause"));
+    assert_eq!(edges(&harness, "Chart 1"), (30.0, 0.0));
+    // And so with its grid, and with whether it snaps.
+    press_on(&mut harness, "Chart 1", "Grid");
+    assert!(says(&harness, "Chart 1", "10 s") && !says(&harness, "Chart 2", "10 s"));
+    press_on(&mut harness, "Chart 1", "Grid");
+    show_the_last(&mut harness, "Chart 2", 5.0);
+    press_on(&mut harness, "Chart 2", "Snap");
+    assert_ne!(reach(&harness, "Chart 2"), (20.0, 80.0));
+    assert_eq!(reach(&harness, "Chart 1"), (20.0, 80.0));
+
+    // `Pause all charts`, over the charts, holds every one that goes on, at one moment for
+    // them all: one that was held already stays where it was held.
+    harness.get_by_role_and_label(Role::Button, "Pause all charts").click();
+    harness.run_steps(3);
+    assert!(says(&harness, "Chart 2", "the pause") && !says(&harness, "Chart 2", "now"));
+    harness.state_mut().now += 5.0;
+    harness.run_steps(3);
+    assert_eq!(edges(&harness, "Chart 1"), (30.0, 0.0));
+    assert_eq!(edges(&harness, "Chart 2"), (5.0, 0.0));
+    // Pressed again, every chart goes on.
+    harness.get_by_role_and_label(Role::Button, "Pause all charts").click();
+    harness.run_steps(3);
+    assert!(says(&harness, "Chart 1", "now") && says(&harness, "Chart 2", "now"));
+    assert!(!says(&harness, "Chart 1", "the pause") && !says(&harness, "Chart 2", "the pause"));
     Ok(())
 }
 
@@ -231,22 +283,20 @@ fn how_the_charts_are_scaled_is_kept_for_the_next_run() -> triq::Result {
     let rate = harness.state().history.connections().next().expect("a connection").clone();
     harness.state_mut().charts.add(2, Trace::Heard { connection: rate, stat: Stat::Rate });
     harness.run_steps(3);
-    // The charts snap, the grid is drawn, and the first chart was scaled by hand.
-    snap(&mut harness);
+    // The first chart was scaled by hand and has its grid; the second snaps.
     let at = room(&harness, "Chart 1").center();
     scroll(&mut harness, at, MouseWheelSource::Wheel, vec2(0.0, 200.0), Modifiers::NONE);
     let by_hand = reach(&harness, "Chart 1");
     assert_ne!(by_hand, (20.0, 80.0));
-    harness.get_by_role_and_label(Role::Button, "Grid").click();
-    harness.run_steps(3);
+    press_on(&mut harness, "Chart 1", "Grid");
+    press_on(&mut harness, "Chart 2", "Snap");
 
     // As the workbench keeps them, and reads them back.
     let kept = serde_json::to_string(&harness.state().charts).expect("charts that can be kept");
     harness.state_mut().charts = serde_json::from_str(&kept).expect("charts that can be read back");
     harness.run_steps(3);
-    assert!(written_on(&harness, "Chart 1", "10 s") && written_on(&harness, "Chart 2", "10 s"), "the grid");
-    harness.get_by_role_and_label(Role::Button, "Grid").click();
-    harness.run_steps(3);
+    assert!(written_on(&harness, "Chart 1", "10 s") && !written_on(&harness, "Chart 2", "10 s"), "the grid");
+    press_on(&mut harness, "Chart 1", "Grid");
     assert_eq!(reach(&harness, "Chart 1"), by_hand, "what was scaled by hand is as it was left");
     // The second snaps as before: with five seconds in view, to the 70 the line comes in at.
     show_the_last(&mut harness, "Chart 2", 5.0);

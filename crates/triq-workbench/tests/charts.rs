@@ -151,8 +151,9 @@ fn numbers_of_connections_are_dragged_onto_charts() -> triq::Result {
 
     // More charts, each with its own numbers: a new chart appears beside the first.
     add(&mut harness);
-    let beside = empty(&harness)[0];
-    assert!(beside.x > chart.x && (beside.y - chart.y).abs() < 1.0, "the new chart is beside the first");
+    let (beside, first, second) = (empty(&harness)[0], room(&harness, "Chart 1"), room(&harness, "Chart 2"));
+    assert!(beside.x > chart.x && second.left() > first.right() - 1.0, "the new chart is beside the first");
+    assert!((second.top() - first.top()).abs() < 1.0 && second.contains(beside));
     let latency = grab(&mut harness, &viewed, "latency");
     drag(&mut harness, latency, beside);
     assert!(shows(&harness, &format!("{viewed} latency")) && empty(&harness).is_empty());
