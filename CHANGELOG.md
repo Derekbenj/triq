@@ -2,6 +2,10 @@
 
 ## Not yet released
 
+- **The workbench says how fast it is drawn.** In the row at its top, small and grey: how many
+  frames a second, over the last second. With a chart that has something on it open, the
+  window is drawn again and again, and the number is how fast that goes; with nothing that
+  moves it is drawn only when something changes, and the number is low for that reason.
 - **A recording keeps every message as it was sent, and is of the outputs that are chosen if
   that is asked.** Beside the file of a topic's numbers there are two more: `.raw`, the bytes
   of its messages one after another, and `.json`, what those bytes are. So anything is

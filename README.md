@@ -615,6 +615,10 @@ begin with, the first three are side by side and the charts are under them.
   else: see "Arranging panes" below. Drag the line between two windows to give one of them more room.
 - The cross beside a name closes the window. The row along the top lists every window; click a
   name there to open or close it. A window that is opened again returns to where it was.
+- The same row says how many runtimes and nodes there are, what went wrong last, and, small and
+  grey, how many frames a second the workbench is drawn at. While a chart with something on it
+  is open the workbench is drawn again and again, and that number is how fast it goes; with
+  nothing that moves it is drawn only when something changes.
 - The workbench opens as it was when it last closed: the size and place of its window, how the
   four windows and the charts are arranged, which of them are open, what is on each chart, where
   the cards were put in the graph, which nodes are grouped, and the colours that were chosen for

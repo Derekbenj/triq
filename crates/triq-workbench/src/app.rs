@@ -55,6 +55,9 @@ pub struct Workbench {
     /// The workbench as a runtime of its own, if it is one: a `triq` command tells its
     /// recorder what the recorder's button is told.
     reach: Option<Reach>,
+    /// When the frames of the last second were drawn: how fast the window is drawn is said
+    /// at its top.
+    frames: egui::util::History<()>,
 }
 
 /// What the arrangement is kept under, between one run and the next.
@@ -240,7 +243,7 @@ impl Workbench {
             fit: true,
             canvas: None,
         };
-        Self { windows: arranged(), contents, reach: None }
+        Self { windows: arranged(), contents, reach: None, frames: egui::util::History::new(2..1000, 1.0) }
     }
 
     /// Have a `triq` command reach the recorder: see [`Reach`].
@@ -365,6 +368,11 @@ impl Workbench {
                 let inventories = &self.contents.inventories;
                 let nodes: usize = inventories.iter().map(|inventory| inventory.nodes.len()).sum();
                 ui.weak(format!("{} runtimes, {nodes} nodes", inventories.len()));
+                // How fast the window is drawn: over the last second, from frame to frame.
+                self.frames.add(ui.input(|input| input.time), ());
+                if let Some(apart) = self.frames.mean_time_interval().filter(|apart| *apart > 0.0) {
+                    ui.weak(egui::RichText::new(format!("{:.0} frames a second", 1.0 / apart)).small());
+                }
                 self.contents.problem(ui);
             });
         });
