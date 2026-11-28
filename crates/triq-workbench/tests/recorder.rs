@@ -19,11 +19,20 @@ fn pose(x: f32) -> Pose {
     Pose { translation: [x, 0.0, 0.0], rotation: [0.0, 0.0, 0.0, 1.0] }
 }
 
-/// A folder of a test's own, which is not there yet.
-fn nowhere(tag: &str) -> PathBuf {
+/// A folder of a test's own, which is not there yet, and is gone again when the test is over:
+/// a recording of everything on a machine where a camera runs is large.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn nowhere(tag: &str) -> Scratch {
     let folder = std::env::temp_dir().join(format!("triq-recorder-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
-    folder
+    Scratch(folder)
 }
 
 /// How many messages of a topic a recording has by now, if it has a file of it.
@@ -48,7 +57,8 @@ fn record_writes_what_comes_in_to_the_folder_that_is_chosen_under_the_name_that_
     let scene = Scene::new()?;
     let sensor = format!("{}/imu/pose", scene.robot.name());
     let mut harness = arranging(&scene, Charts::default())?;
-    let location = nowhere("button");
+    let scratch = nowhere("button");
+    let location = scratch.0.clone();
     for inside in ["flights", "bench"] {
         // Made as the workbench makes its own folders: see `make`, and why.
         triq_workbench::recording::make(&location.join(inside)).unwrap();
@@ -80,6 +90,11 @@ fn record_writes_what_comes_in_to_the_folder_that_is_chosen_under_the_name_that_
     harness.run_steps(3);
     let told = harness.state().charts.recorder();
     assert_eq!((told.what, told.name.as_str(), told.recording), (What::All, "first try", false));
+    // What is recorded here is the sensor alone: everything on a machine where other programs
+    // run, a camera among them, is more than a test wants written.
+    let chosen = [sensor.clone()].into();
+    harness.state_mut().charts.set_recorder(Recorder { what: What::Chosen, chosen, ..told });
+    harness.run_steps(2);
 
     // Record: from then on what comes in is written there, and the row over the charts says so.
     harness.get_by_label("Record").click();
@@ -208,7 +223,8 @@ fn the_workbench_records_at_a_command_whether_its_charts_are_drawn_or_not() -> t
     use triq_workbench::feed::Feed;
     use triq_workbench::reach::Reach;
     let scene = Scene::new()?;
-    let (name, location) = (unique("bench"), nowhere("command"));
+    let scratch = nowhere("command");
+    let (name, location) = (unique("bench"), scratch.0.clone());
     let reach = Reach::open_as(&name)?;
     let mut harness = Harness::builder().with_size(egui::vec2(1500.0, 900.0)).wgpu().build_ui_state(
         |ui, bench: &mut Workbench| bench.show(ui),
@@ -221,9 +237,10 @@ fn the_workbench_records_at_a_command_whether_its_charts_are_drawn_or_not() -> t
     assert!(bar(&harness, "Charts").is_none());
 
     // As `triq change <workbench>/recorder '{...}'` asks.
-    let told = json!({ "recording": true, "what": "all", "folder": location.display().to_string(), "name": "asked" });
-    triq::Remote::open(&name)?.change_params("recorder", told)?;
     let sensor = format!("{}/imu/pose", scene.robot.name());
+    let (folder, chosen) = (location.display().to_string(), [&sensor]);
+    let told = json!({ "recording": true, "what": "chosen", "chosen": chosen, "folder": folder, "name": "asked" });
+    triq::Remote::open(&name)?.change_params("recorder", told)?;
     let came = wait_for(|| {
         harness.step();
         scene.imu.pose.send(pose(4.0)).expect("send");
@@ -250,7 +267,8 @@ fn an_output_is_chosen_for_the_recorder_in_the_list_of_numbers_or_by_a_command()
     let (sensor, smooth) =
         (format!("{}/imu/pose", scene.robot.name()), format!("{}/smoother/smooth", scene.robot.name()));
     let mut harness = arranging(&scene, Charts::default())?;
-    let location = nowhere("chosen");
+    let scratch = nowhere("chosen");
+    let location = scratch.0.clone();
     harness.state_mut().charts.set_recorder(Recorder {
         folder: location.display().to_string(),
         name: "picked".to_owned(),

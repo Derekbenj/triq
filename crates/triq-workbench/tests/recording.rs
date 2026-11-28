@@ -34,11 +34,20 @@ fn pose(x: f32) -> Pose {
     Pose { translation: [x, 0.0, 0.0], rotation: [0.0, 0.0, 0.0, 1.0] }
 }
 
-/// A folder of a test's own, which is not there yet.
-fn nowhere(tag: &str) -> PathBuf {
+/// A folder of a test's own, which is not there yet, and is gone again when the test is over:
+/// a recording of everything on a machine where a camera runs is large.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn nowhere(tag: &str) -> Scratch {
     let folder = std::env::temp_dir().join(format!("triq-recording-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
-    folder
+    Scratch(folder)
 }
 
 /// The lines of a recording's file of one topic: its heading, and its rows as numbers.
@@ -69,7 +78,8 @@ fn a_recording_is_files_of_lines_that_other_programs_read() {
     assert_eq!(row(2.0, &[Some(1e-7), Some(f64::NAN), Some(3.0)]), "2.000000,0.0000001,NaN,3");
 
     // A recording is a folder of its own in the folder it is put in: one that is there is not written into.
-    let location = nowhere("names");
+    let scratch = nowhere("names");
+    let location = scratch.0.clone();
     assert_eq!(folder_for(&location, "flight"), location.join("flight"));
     triq_workbench::recording::make(&location.join("flight")).unwrap();
     assert_eq!(folder_for(&location, "flight"), location.join("flight-2"));
@@ -94,7 +104,8 @@ fn every_message_that_comes_in_is_written_while_a_recording_is_on() -> triq::Res
         (format!("{}/imu/pose", scene.robot.name()), format!("{}/smoother/smooth", scene.robot.name()));
     let signals = Signals::start()?;
     assert!(wait_for(|| signals.topics().iter().any(|topic| topic.name == sensor)), "the topic is listed");
-    let folder = nowhere("all").join("first");
+    let scratch = nowhere("all");
+    let folder = scratch.0.join("first");
     assert!(signals.recording().is_none());
 
     // Everything on the machine: nothing needs to be watched for it. The workbench reads what it records.
@@ -145,7 +156,8 @@ fn a_recording_of_what_is_on_the_charts_has_those_topics_alone() -> triq::Result
     ]);
     signals.watch(on_a_chart);
     assert!(wait_for(|| signals.watched(&sensor).is_some() && signals.watched(&smooth).is_some()));
-    let folder = nowhere("charts").join("some");
+    let scratch = nowhere("charts");
+    let folder = scratch.0.join("some");
     signals.record(Some(recording(&folder, What::Charts, &[])));
     assert!(wait_for(|| signals.recording().is_some()));
     let written = wait_for(|| {
@@ -182,8 +194,10 @@ fn the_bytes_of_every_message_are_written_as_they_were_sent_with_what_they_are()
     let signals = Signals::start()?;
     let listed = |name: &String| signals.topics().iter().any(|topic| topic.name == *name);
     assert!(wait_for(|| listed(&sensor) && listed(&image)), "the topics are listed");
-    let folder = nowhere("bytes").join("as-sent");
-    signals.record(Some(recording(&folder, What::All, &[])));
+    // Of these two topics alone: other programs on the machine may send far more than a test wants.
+    let scratch = nowhere("bytes");
+    let folder = scratch.0.join("as-sent");
+    signals.record(Some(recording(&folder, What::Chosen, &[&sensor, &image])));
     assert!(wait_for(|| scene.imu.pose.subscribers() == 2 && camera.image.subscribers() == 1), "both are read");
     for x in 1..=5 {
         scene.imu.pose.send(pose(x as f32))?;
@@ -247,7 +261,8 @@ fn a_recording_of_the_outputs_that_are_chosen_has_those_alone() -> triq::Result 
     let signals = Signals::start()?;
     assert!(wait_for(|| signals.topics().iter().any(|topic| topic.name == sensor)), "the topic is listed");
     // Nobody looks at it: it is on no chart, and not open in the list. It is read for the recording.
-    let folder = nowhere("chosen").join("one");
+    let scratch = nowhere("chosen");
+    let folder = scratch.0.join("one");
     signals.record(Some(recording(&folder, What::Chosen, &[&sensor])));
     assert!(wait_for(|| scene.imu.pose.subscribers() == 2), "the sensor is read");
     let written = wait_for(|| {
