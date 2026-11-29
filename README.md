@@ -550,6 +550,9 @@ hand, is the workbench's, which is one of the programs the page starts.
   names to end the word being typed, from the machine as it is: runtimes, nodes, ports, the
   kinds a runtime offers, and for the second end of a wire only the inputs that take what the
   output sends. All of them are shown, in a few rows that scroll. Tab takes what is offered, and the arrows bring back what was typed before.
+  Several lines pasted at once are not run at once: they are put in a box under the line,
+  where a line can still be changed, taken out or added, and `Run them` runs what the box
+  holds then, one after another, the first that fails being the last.
   What comes of a line is under it, drawn for what it is: `list` as the runtimes with their
   kinds and their nodes, a node's ports under it at a click, each with how fast samples pass
   through it, and `watch` the same, kept up to date; either with `--filter` and a pattern as
@@ -678,7 +681,7 @@ has the keys until Esc.
 On the command line everything typed is the line: `Enter` runs it, `Tab` takes what is offered,
 the arrows bring back what was typed before, `Shift-Tab` shows the cheat sheet in the place of
 the answers, where the arrows choose a line to try and `Enter` types it, and `Ctrl-L`, or
-`clear`, takes the answers away. Several lines pasted at once are asked about and run one after
+`clear`, takes the answers away. Several lines pasted at once are asked about, as they were pasted, and run one after
 another. `Ctrl-C` ends it alone at any time, and what runs is left running.
 
 It has no mouse. And a list has each node's ports under it, where the page shows them at a

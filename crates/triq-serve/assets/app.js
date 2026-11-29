@@ -603,22 +603,33 @@ async function runAll(lines) {
   }
 }
 
-// The lines that were pasted together, shown before they are run.
+// The lines that were pasted together, shown before they are run. They are in a box that is
+// typed in: a line can be changed, taken out or added there, and what is run is what the box
+// holds then, read as what was pasted is read.
 function drawBatch() {
   $('batch').hidden = view.batch.length === 0;
+  if (view.batch.length === 0) return $('batch').replaceChildren();
+  const [about, lines] = [h('span'), h('textarea', { rows: Math.min(view.batch.length + 1, 14), spellcheck: 'false', autocomplete: 'off' })];
+  lines.value = view.batch.join('\n');
+  const count = () => {
+    const held = batch(lines.value).length;
+    about.textContent = `${held} ${held === 1 ? 'line' : 'lines'} to run. Change them here first, if they are not as they should be. They are run one after another, each when the one before it is done, and the first that fails is the last.`;
+  };
   const go = () => {
-    const lines = view.batch;
+    const held = batch(lines.value);
     view.batch = [];
     drawBatch();
+    if (held.length === 0) return;
     show('answers');
-    view.doing = view.doing.then(() => runAll(lines));
+    view.doing = view.doing.then(() => runAll(held));
   };
   const forget = () => {
     view.batch = [];
     drawBatch();
   };
-  const about = `${view.batch.length} lines were pasted. They are run one after another, each when the one before it is done, and the first that fails is the last.`;
-  $('batch').replaceChildren(about, h('pre', {}, view.batch.join('\n')), h('div.row', {}, h('button.button.go', { type: 'button', onclick: go }, 'Run them'), h('button.button', { type: 'button', onclick: forget }, 'Forget them')));
+  lines.addEventListener('input', count);
+  count();
+  $('batch').replaceChildren(about, lines, h('div.row', {}, h('button.button.go', { type: 'button', onclick: go }, 'Run them'), h('button.button', { type: 'button', onclick: forget }, 'Forget them')));
 }
 
 // Do what a line says, and wait until it is done. The list is drawn here from what the
