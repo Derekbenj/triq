@@ -729,6 +729,9 @@ impl Contents {
                         "Click a node to see where it runs, or pick a kind of node among the runtimes to create one.",
                     );
                     ui.weak("Drag from an output to an input to connect them. Right-click a wire or a pin to disconnect it.");
+                    ui.weak(
+                        "Click a wire to follow it: it stands out from one end to the other until it is clicked again.",
+                    );
                     ui.weak("Pause a node with the button on its card. Its details have the rest.");
                     ui.weak("Click a group to pause, start again or remove all of its nodes together.");
                     ui.weak(

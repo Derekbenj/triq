@@ -1118,7 +1118,22 @@ where
 
     let mut hovered_wire = None;
     let mut hovered_wire_disconnect = false;
+    // triq: a click on a wire makes it stand out, and a click on the one that does lets it go.
+    let mut hovered_wire_clicked = false;
     let mut wire_shapes = Vec::new();
+    // triq: the wire that stands out is drawn after the others, and so over them; and where
+    // its two ends are, and its colour.
+    let mut chosen_shapes = Vec::new();
+    let mut chosen_ends = None;
+    // It is let go once it is gone.
+    if let Some((out_pin, in_pin)) = snarl_state.chosen_wire()
+        && !snarl
+            .wires
+            .iter()
+            .any(|wire| wire.out_pin == out_pin && wire.in_pin == in_pin)
+    {
+        snarl_state.choose_wire(None);
+    }
 
     // triq: the ways of the wires that are not drawn as curves, each clear of the nodes and of
     // the wires that have their ways already. They are found in the same order every time, so
@@ -1223,6 +1238,7 @@ where
 
                     //Remove hovered wire by second click
                     hovered_wire_disconnect |= wire_r.clicked_by(PointerButton::Secondary);
+                    hovered_wire_clicked |= wire_r.clicked_by(PointerButton::Primary);
                 }
             }
         }
@@ -1230,14 +1246,24 @@ where
         let color =
             viewer.connected_wire_color(wire.out_pin, wire.in_pin, snarl, from_r.wire_color); // Zegra: sender runtime owns wire color
 
+        // triq: the wire that was clicked is as wide as one under the pointer, and stays so.
+        let chosen = snarl_state.chosen_wire() == Some((wire.out_pin, wire.in_pin));
         let mut draw_width = wire_width;
-        if hovered_wire == Some(wire) {
+        if hovered_wire == Some(wire) || chosen {
             draw_width *= 1.5;
         }
+        let wire_shapes = if chosen {
+            chosen_ends = Some((from_r.pos, to_r.pos, color));
+            &mut chosen_shapes
+        } else {
+            &mut wire_shapes
+        };
 
         // triq: a wire that is to stand out lies on a glow, which is the wire
-        // drawn wider and fainter a few times over.
-        if let Some(glow) = viewer.connected_wire_glow(wire.out_pin, wire.in_pin, snarl) {
+        // drawn wider and fainter a few times over. The one that was clicked glows in its
+        // own colour, unless the viewer has another for it.
+        let glow = viewer.connected_wire_glow(wire.out_pin, wire.in_pin, snarl);
+        if let Some(glow) = glow.or(chosen.then_some(color)) {
             for wider in [14.0, 10.0, 6.0, 3.0] {
                 draw_wire(
                     &ui,
@@ -1246,7 +1272,7 @@ where
                         out_pin: wire.out_pin,
                         in_pin: wire.in_pin,
                     },
-                    &mut wire_shapes,
+                    wire_shapes,
                     wire_frame_size,
                     style.get_upscale_wire_frame(),
                     style.get_downscale_wire_frame(),
@@ -1267,7 +1293,7 @@ where
                 out_pin: wire.out_pin,
                 in_pin: wire.in_pin,
             },
-            &mut wire_shapes,
+            wire_shapes,
             wire_frame_size,
             style.get_upscale_wire_frame(),
             style.get_downscale_wire_frame(),
@@ -1278,6 +1304,24 @@ where
             pick_wire_style(from_r.wire_style, to_r.wire_style),
             around,
         );
+    }
+    wire_shapes.append(&mut chosen_shapes);
+
+    // triq: each of the two pins that the wire that stands out joins has a ring around it, in
+    // the wire's colour and over the nodes, so that both its ends are found at a glance.
+    if let Some((from, to, color)) = chosen_ends {
+        let ring = style.get_pin_size(ui.style()) * 0.85;
+        for end in [from, to] {
+            ui.painter()
+                .circle_stroke(end, ring, Stroke::new(wire_width * 0.75, color));
+        }
+    }
+
+    // triq: a click on a wire makes it the one that stands out, and a click on that one lets it go.
+    if hovered_wire_clicked && let Some(wire) = hovered_wire {
+        let clicked = Some((wire.out_pin, wire.in_pin));
+        let chosen = snarl_state.chosen_wire() == clicked;
+        snarl_state.choose_wire(if chosen { None } else { clicked });
     }
 
     // Remove hovered wire by second click
@@ -1342,6 +1386,11 @@ where
     // it does not: Shift is held to select more.
     if !modifiers.shift && snarl_resp.clicked_by(PointerButton::Primary) {
         snarl_state.deselect_all_nodes();
+    }
+
+    // triq: and of the wire that stands out.
+    if snarl_resp.clicked_by(PointerButton::Primary) {
+        snarl_state.choose_wire(None);
     }
 
     // Wire end position will be overridden when link graph menu is opened.

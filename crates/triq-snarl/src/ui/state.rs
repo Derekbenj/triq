@@ -178,6 +178,9 @@ pub struct SnarlState {
 
     /// List of currently selected nodes.
     selected_nodes: SmallVec<[NodeId; 8]>,
+
+    /// triq: the wire that was clicked, which stands out until it is let go.
+    chosen_wire: Option<(OutPinId, InPinId)>,
 }
 
 #[derive(Clone, Default)]
@@ -225,6 +228,7 @@ struct SnarlStateData {
     new_wires: Option<NewWires>,
     new_wires_menu: bool,
     rect_selection: Option<RectSelect>,
+    chosen_wire: Option<(OutPinId, InPinId)>,
 }
 
 impl SnarlStateData {
@@ -273,6 +277,7 @@ impl SnarlState {
             rect_selection: data.rect_selection,
             draw_order,
             selected_nodes,
+            chosen_wire: data.chosen_wire,
         }
     }
 
@@ -305,6 +310,7 @@ impl SnarlState {
             draw_order: Vec::new(),
             rect_selection: None,
             selected_nodes: SmallVec::new(),
+            chosen_wire: None,
         }
     }
 
@@ -318,6 +324,7 @@ impl SnarlState {
                 new_wires: self.new_wires,
                 new_wires_menu: self.new_wires_menu,
                 rect_selection: self.rect_selection,
+                chosen_wire: self.chosen_wire,
             };
             data.save(cx, self.id);
 
@@ -586,6 +593,17 @@ impl SnarlState {
     pub fn rect_selection(&self) -> Option<Rect> {
         let rect = self.rect_selection?;
         Some(Rect::from_two_pos(rect.origin, rect.current))
+    }
+
+    /// triq: the wire that stands out, by the two pins it joins.
+    pub const fn chosen_wire(&self) -> Option<(OutPinId, InPinId)> {
+        self.chosen_wire
+    }
+
+    /// triq: make a wire stand out, or with `None` let go of the one that does.
+    pub fn choose_wire(&mut self, wire: Option<(OutPinId, InPinId)>) {
+        self.dirty |= self.chosen_wire != wire;
+        self.chosen_wire = wire;
     }
 }
 
