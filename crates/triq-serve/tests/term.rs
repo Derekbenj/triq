@@ -397,7 +397,7 @@ fn quit_asks_whether_what_runs_is_stopped_or_left_running_and_ctrl_c_leaves_it()
 
 #[test]
 fn the_name_and_the_headings_are_drawn_of_finer_squares_where_that_is_chosen() {
-    use triq_serve::term::look::{DARK, fine};
+    use triq_serve::term::look::{DARK, LIGHT, fine};
     // How many of the letters drawn are octants, where the tabs are, and how many lines the
     // heading under some words is high.
     let finely = |seen: &str| seen.chars().filter(|letter| ('\u{1CD00}'..='\u{1CDE5}').contains(letter)).count();
@@ -428,14 +428,26 @@ fn the_name_and_the_headings_are_drawn_of_finer_squares_where_that_is_chosen() {
         "{finer}"
     );
     assert!(finely(&finer) > 60, "{finer}");
-    let buffer = buffer(&term, 130, 44);
-    let coloured = |colour: Color| (0..6).any(|y| (0..30).any(|x| buffer[(x, y)].fg == colour));
+    let dark = buffer(&term, 130, 44);
+    let coloured = |colour: Color| (0..6).any(|y| (0..30).any(|x| dark[(x, y)].fg == colour));
     assert!(
         [DARK.pink[0], DARK.yellow[0], DARK.cyan[0], DARK.green[0]].into_iter().all(coloured),
         "the name has its four colours"
     );
     // In a low window a heading is in letters, as it is of either squares.
     assert!(low(&term).contains("RUNNING") && tabs(&low(&term)) == Some(7), "{}", low(&term));
+    // The settings say which is chosen, and offer the other.
+    letter(&mut term, ',');
+    picture(&term, "fine-settings", (130, 44));
+    assert!(line_with(&seen(&term), "l Squares").contains("Fine"), "{}", seen(&term));
+    press(&mut term, KeyCode::Esc);
+    // On the light page a heading's letters are the dark of its colour, to be read there.
+    letter(&mut term, 't');
+    picture(&term, "fine-light", (130, 44));
+    let (light, running) = (buffer(&term, 130, 44), LIGHT.heading(LIGHT.green)[0]);
+    assert!((0..44).any(|y| (0..40).any(|x| light[(x, y)].fg == running)), "the heading is in its colour");
+    letter(&mut term, 't');
+    letter(&mut term, 't');
 
     // It is remembered beside where the theme is, for the next time.
     let site = term.into_site();
