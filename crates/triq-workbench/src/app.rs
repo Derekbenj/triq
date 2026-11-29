@@ -659,7 +659,8 @@ impl Contents {
                     let (line, fill) =
                         (ui.visuals().widgets.inactive.fg_stroke, ui.visuals().selection.bg_fill.gamma_multiply(0.55));
                     let new = egui::Button::new(format!("New group {}", factory.kind)).stroke(line).fill(fill);
-                    ui.horizontal(|ui| {
+                    // In a list too narrow for both, the number goes under the button.
+                    ui.horizontal_wrapped(|ui| {
                         let about = format!("A group of {nodes} nodes, wired to each other");
                         if ui.add(new).on_hover_text(about).clicked() {
                             picked = Some(factory);
