@@ -29,17 +29,6 @@ fn send(scene: &Scene, count: u64) -> triq::Result {
     Ok(())
 }
 
-/// The machine as it reads once a sample has gone all the way through, sent as the reading was
-/// taken: what comes after is timed from that sample. A port's first samples have no rate,
-/// since there is none before them to time them from.
-fn primed(scene: &Scene) -> triq::Result<Vec<triq::Inventory>> {
-    send(scene, 1)?;
-    while scene.viewer.pose.recv()?.is_some() {}
-    let nothing_yet: Vec<triq::Inventory> =
-        scene.inventories().into_iter().map(|read| triq::Inventory { nodes: Vec::new(), ..read }).collect();
-    Ok(later(&nothing_yet, scene.inventories(), [Duration::ZERO; 2]))
-}
-
 #[test]
 fn a_connection_slower_than_the_readings_keeps_its_rate_between_its_samples() -> triq::Result {
     let scene = Scene::new()?;

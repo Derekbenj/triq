@@ -154,7 +154,7 @@ pub fn arranging(scene: &Scene, charts: Charts) -> triq::Result<Window<'static>>
 /// stretches of two seconds: 80, 60, 20 and 40 a second, the last just now.
 pub fn history(scene: &Scene) -> triq::Result<History> {
     let mut history = History::default();
-    let mut reading = scene.inventories();
+    let mut reading = primed(scene)?;
     history.record(&reading);
     for samples in [160, 120, 40, 80] {
         for _ in 0..samples {

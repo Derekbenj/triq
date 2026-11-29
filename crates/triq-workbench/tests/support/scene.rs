@@ -117,6 +117,18 @@ impl Scene {
     }
 }
 
+/// The machine as it reads once a sample has gone all the way through, sent as the reading was
+/// taken: what comes after is timed from that sample. A port's first samples have no rate,
+/// since there is none before them to time them from.
+pub fn primed(scene: &Scene) -> triq::Result<Vec<triq::Inventory>> {
+    scene.imu.pose.send(Pose::default())?;
+    assert!(wait_for(|| scene.viewer.pose.recv().expect("recv").is_some()), "the sample went all the way");
+    let read = scene.inventories();
+    let nothing_yet: Vec<triq::Inventory> =
+        read.iter().map(|read| triq::Inventory { nodes: Vec::new(), ..read.clone() }).collect();
+    Ok(later(&nothing_yet, read, [Duration::ZERO; 2]))
+}
+
 /// Pretend each runtime took its second reading this long after its first, and that the
 /// newest sample of every port that sent or heard something since was sent just as it did.
 /// A port with nothing new has its newest sample from when it was sent, as before.

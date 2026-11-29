@@ -625,7 +625,7 @@ fn what_comes_with_every_message_is_drawn_up_to_the_present() -> triq::Result {
     let (sensor, filtered) = (format!("{robot}/imu/pose"), format!("{robot}/smoother/raw"));
     // What the runtimes report: 20 samples a second, then 80, read at two seconds and at four.
     let mut history = History::default();
-    let mut reading = scene.inventories();
+    let mut reading = primed(&scene)?;
     history.record(&reading);
     for samples in [40, 160] {
         for _ in 0..samples {
