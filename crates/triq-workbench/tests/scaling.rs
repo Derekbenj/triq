@@ -187,6 +187,31 @@ fn the_wheel_zooms_the_values_and_with_shift_the_time_a_pinch_both_and_two_finge
 }
 
 #[test]
+fn a_chart_with_no_room_for_what_its_grid_writes_is_drawn_without_it() -> triq::Result {
+    let _alone = alone();
+    let scene = Scene::new()?;
+    let mut harness = rated(&scene)?;
+    press_on(&mut harness, "Chart 1", "Grid");
+    assert!(values(&harness, "Chart 1").len() >= 4);
+    // In a window made lower and lower, and then narrower and narrower, the chart has less
+    // and less room, down to none: a pane of the workbench can be made that small. What the
+    // grid writes is written while it fits, and the chart is drawn all the same when not.
+    for high in [400.0, 200.0, 150.0, 120.0, 100.0, 90.0, 80.0, 70.0, 60.0, 50.0, 40.0, 30.0] {
+        harness.set_size(egui::vec2(1300.0, high));
+        harness.run_steps(2);
+    }
+    for wide in [600.0, 400.0, 300.0, 250.0, 200.0, 150.0, 100.0] {
+        harness.set_size(egui::vec2(wide, 300.0));
+        harness.run_steps(2);
+    }
+    // With room again, the grid says its values again.
+    harness.set_size(egui::vec2(1300.0, 800.0));
+    harness.run_steps(3);
+    assert!(values(&harness, "Chart 1").len() >= 4);
+    Ok(())
+}
+
+#[test]
 fn a_grid_of_round_values_and_times_is_drawn_when_it_is_asked_for() -> triq::Result {
     let _alone = alone();
     let scene = Scene::new()?;

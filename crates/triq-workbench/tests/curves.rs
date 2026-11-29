@@ -247,6 +247,24 @@ fn two_numbers_of_one_message_are_drawn_against_each_other() -> triq::Result {
 }
 
 #[test]
+fn a_chart_of_numbers_against_each_other_with_no_room_for_its_grid_is_drawn_without_it() -> triq::Result {
+    let _alone = alone();
+    let scene = Scene::new()?;
+    let (mut harness, _) = plane(&scene)?;
+    // In a window made lower and lower, and narrower and narrower, the chart has less and
+    // less room, down to none. What its grid writes is written while it fits.
+    for high in [400.0, 200.0, 150.0, 120.0, 100.0, 90.0, 80.0, 70.0, 60.0, 50.0, 40.0, 30.0] {
+        harness.set_size(egui::vec2(1300.0, high));
+        harness.run_steps(2);
+    }
+    for wide in [600.0, 400.0, 300.0, 250.0, 200.0, 150.0, 100.0] {
+        harness.set_size(egui::vec2(wide, 300.0));
+        harness.run_steps(2);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_chart_of_numbers_against_each_other_is_zoomed_moved_and_fitted() -> triq::Result {
     let _alone = alone();
     let scene = Scene::new()?;

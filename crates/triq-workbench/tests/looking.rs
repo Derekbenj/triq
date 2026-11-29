@@ -30,6 +30,9 @@ fn a_window_of_time_is_moved_and_zoomed_within_what_is_kept() {
     assert_eq!(looked((40.0, 60.0), 0.0, 0.01, 0.5, kept), (0.0, 100.0));
     let (since, until) = looked((40.0, 60.0), 0.0, 1e9, 0.5, kept);
     assert!(((until - since) - 0.05).abs() < 1e-9 && since < 50.0 && 50.0 < until, "{since} to {until}");
+    // With less kept than that, a chart held still as it begins: it shows that least, from the oldest on.
+    let (since, until) = looked((5.0, 5.01), 0.2, 1.0, 0.5, (5.0, 5.01));
+    assert!(since == 5.0 && ((until - since) - 0.05).abs() < 1e-9, "{since} to {until}");
 }
 
 #[test]
