@@ -15,7 +15,7 @@ use std::time::Duration;
 use triq::{Inventory, Remote, Watch};
 
 /// How fast samples pass through each port, by `runtime/node/port`.
-pub type Passing = BTreeMap<String, f64>;
+pub type Passing = BTreeMap<String, triq::Rate>;
 
 /// The machine as it was last seen, and the way to ask a runtime of it to shut down.
 pub struct Feed {

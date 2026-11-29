@@ -380,13 +380,22 @@ pub fn matching(machine: &[Value], pattern: &str) -> Result<Vec<Value>, String> 
     Ok(narrowed.collect())
 }
 
-/// How fast samples pass through a port, by its name as runtime/node/port, as the workbench
-/// writes it: `120/s`. Nothing for a port that has no rate yet.
+/// How fast samples pass through a port, by its name as runtime/node/port, as the tool writes
+/// it: `120/s`, and with two decimals under one a second, `0.33/s`. A port whose next sample is
+/// late says after it for how many whole seconds nothing came: `0.33/s (0 for 5 s)`. Nothing
+/// for a port that has no rate yet.
 pub fn rate(rates: &Value, port: &str) -> String {
-    match rates[port].as_f64() {
-        Some(passing) if passing >= 10.0 || passing == 0.0 => format!("{passing:.0}/s"),
-        Some(passing) => format!("{passing:.1}/s"),
-        None => String::new(),
+    let Some(passing) = rates[port]["per_second"].as_f64() else { return String::new() };
+    let decimals = if passing >= 10.0 || passing == 0.0 {
+        0
+    } else if passing >= 1.0 {
+        1
+    } else {
+        2
+    };
+    match rates[port]["silent"].as_f64() {
+        Some(silent) if silent >= 1.0 => format!("{passing:.decimals$}/s (0 for {} s)", silent as u64),
+        _ => format!("{passing:.decimals$}/s"),
     }
 }
 

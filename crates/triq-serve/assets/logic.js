@@ -194,12 +194,15 @@ export const matching = (machine, pattern) => {
   return narrowed.filter((home) => home.nodes.length > 0);
 };
 
-// How fast samples pass through a port, by its name as runtime/node/port, as the workbench
-// writes it: `120/s`. Nothing for a port that has no rate yet.
+// How fast samples pass through a port, by its name as runtime/node/port, as the tool writes
+// it: `120/s`, and with two decimals under one a second, `0.33/s`. A port whose next sample is
+// late says after it for how many whole seconds nothing came: `0.33/s (0 for 5 s)`. Nothing
+// for a port that has no rate yet.
 export const rate = (rates, port) => {
-  const passing = rates[port];
-  if (passing === undefined) return '';
-  return `${passing.toFixed(passing >= 10 || passing === 0 ? 0 : 1)}/s`;
+  if (rates[port] === undefined) return '';
+  const { per_second: passing, silent } = rates[port];
+  const said = `${passing.toFixed(passing >= 10 || passing === 0 ? 0 : passing >= 1 ? 1 : 2)}/s`;
+  return silent >= 1 ? `${said} (0 for ${Math.floor(silent)} s)` : said;
 };
 
 // A line with an offer taken: it stands where the last word was being typed, with a space
