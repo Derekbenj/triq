@@ -8,6 +8,7 @@
 //! Keys act on what is selected, and the foot of the window says which, in the words of the
 //! page's buttons. A box that is typed in has the keys until Esc.
 mod draw;
+pub mod font;
 mod line;
 pub mod look;
 pub mod squares;
