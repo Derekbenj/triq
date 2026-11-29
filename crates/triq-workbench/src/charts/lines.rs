@@ -358,15 +358,23 @@ pub(super) fn lines(ui: &mut Ui, chart: &mut Chart, recorded: Recorded<'_>, now:
     }
 }
 
+/// Write on a chart, as near to a place as keeps all of what is written on the chart. A chart
+/// that has no room for it, being lower or narrower than what is written, is drawn without it:
+/// a pane can be made a few lines high, and the charts in it have what is left of that.
+pub(super) fn put_within(ui: &mut Ui, area: Rect, written: std::sync::Arc<egui::Galley>, at: Pos2) {
+    let within = area.shrink2(written.size() / 2.0 + egui::vec2(2.0, 1.0));
+    if within.width() >= 0.0 && within.height() >= 0.0 {
+        ui.put(Rect::from_center_size(at.clamp(within.min, within.max), written.size()), egui::Label::new(written));
+    }
+}
+
 /// The grid under the lines of a chart: lines across it, each at so high on the screen, with
 /// what is written at its right end, and stronger where its value is 0; and lines up it, each
 /// at so far across, with what is written at its foot.
 fn ruled(ui: &mut Ui, painter: &Painter, area: Rect, across: Vec<(f32, String, bool)>, up: Vec<(f32, String)>) {
     let (faint, font) = (ui.visuals().weak_text_color(), egui::TextStyle::Small.resolve(ui.style()));
     let write = |ui: &mut Ui, text: String, at: Pos2| {
-        let written = painter.layout_no_wrap(text, font.clone(), faint);
-        let within = area.shrink2(written.size() / 2.0 + egui::vec2(2.0, 1.0));
-        ui.put(Rect::from_center_size(at.clamp(within.min, within.max), written.size()), egui::Label::new(written));
+        put_within(ui, area, painter.layout_no_wrap(text, font.clone(), faint), at);
     };
     for (x, text) in up {
         painter.vline(x, area.y_range(), Stroke::new(1.0, faint.gamma_multiply(0.25)));
@@ -412,7 +420,8 @@ pub fn reached((low, high): (f64, f64), lifted: f64, zoom: f64, about: f64) -> (
 /// was `moved` by that part of its width, to the right for what was earlier; and zoomed by
 /// `zoom`, in for more than one, about the moment that is `about` that part of the way across
 /// it, which stays where it is. It shows nothing from before or after what is `kept`, nor
-/// less than a twentieth of a second.
+/// less than a twentieth of a second: of less than that kept, it shows that least from the
+/// oldest on.
 pub fn looked(
     (since, until): (f64, f64),
     moved: f64,
@@ -423,7 +432,7 @@ pub fn looked(
     let most = (newest - oldest).max(SHORTEST);
     let width = ((until - since) / zoom).clamp(SHORTEST, most);
     let since = since + about * (until - since) - (about + moved) * width;
-    let since = since.clamp(oldest, newest - width);
+    let since = since.clamp(oldest, (newest - width).max(oldest));
     (since, since + width)
 }
 

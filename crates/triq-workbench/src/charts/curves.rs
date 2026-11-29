@@ -4,7 +4,7 @@
 //! The newest point of a curve is drawn as a dot. Its trail, if that is asked
 //! for, is the path the point took over the time the chart shows. Like every
 //! number of a message, a curve has a past from when it was put on a chart.
-use super::lines::written;
+use super::lines::{put_within, written};
 use super::pen::{self, Pen};
 use super::view::{Frame, Lens, Point, View, clipped, ground_reach, marks, round_step, tick};
 use super::{Carried, Kind, Recorded, Trace, carried, held_over, mark, over};
@@ -354,9 +354,7 @@ fn grid(ui: &mut Ui, painter: &Painter, lens: &Lens, area: Rect) {
             // The value is written at the bottom of a line that goes up, and at the right of one that goes across.
             let lower = if ends[0].y > ends[1].y { ends[0] } else { ends[1] };
             let at = if axis == 0 { lower } else { egui::pos2(ends[0].x.max(ends[1].x), ends[0].y) };
-            let written = painter.layout_no_wrap(tick(value, step), font.clone(), faint);
-            let within = area.shrink2(written.size() / 2.0 + egui::vec2(2.0, 1.0));
-            ui.put(Rect::from_center_size(at.clamp(within.min, within.max), written.size()), egui::Label::new(written));
+            put_within(ui, area, painter.layout_no_wrap(tick(value, step), font.clone(), faint), at);
         }
     }
 }
