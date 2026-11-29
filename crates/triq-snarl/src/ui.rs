@@ -29,7 +29,7 @@ mod wire;
 use self::{
     pin::AnyPin,
     state::{NewWires, NodeState, RowHeights, SnarlState},
-    wire::{draw_wire, hit_wire, pick_wire_style},
+    wire::{draw_wire, hit_wire, pick_wire_style, round},
 };
 
 pub use self::{
@@ -456,6 +456,15 @@ pub struct SnarlStyle {
     )]
     pub wire_layer: Option<WireLayer>,
 
+    /// triq: whether a wire that goes back, from an output to an input that is not to the
+    /// right of it, is taken round the two nodes it is between. Drawn as the others it
+    /// passes behind both, and neither of its ends is seen.
+    #[cfg_attr(
+        feature = "serde",
+        serde(skip_serializing_if = "Option::is_none", default)
+    )]
+    pub wires_go_round: Option<bool>,
+
     /// Frame used to draw background
     #[cfg_attr(
         feature = "serde",
@@ -608,6 +617,10 @@ impl SnarlStyle {
         self.wire_layer.unwrap_or(WireLayer::BehindNodes)
     }
 
+    fn get_wires_go_round(&self) -> bool {
+        self.wires_go_round.unwrap_or(false)
+    }
+
     fn get_header_drag_space(&self, style: &Style) -> Vec2 {
         self.header_drag_space
             .unwrap_or_else(|| vec2(style.spacing.icon_width, style.spacing.icon_width))
@@ -749,6 +762,7 @@ impl SnarlStyle {
             upscale_wire_frame: None,
             wire_style: None,
             wire_layer: None,
+            wires_go_round: None,
             header_drag_space: None,
             collapsible: None,
 
@@ -1058,6 +1072,8 @@ where
 
     let mut nodes_bb = Rect::NOTHING;
     let mut node_rects = Vec::new();
+    // triq: where every node is, for the wires that are taken round them.
+    let mut cards = HashMap::new();
 
     for node_idx in draw_order {
         if !snarl.nodes.contains(node_idx.0) {
@@ -1091,6 +1107,7 @@ where
             drag_released |= response.drag_released;
 
             nodes_bb = nodes_bb.union(response.final_rect);
+            cards.insert(node_idx, response.final_rect);
             if rect_selection_ended.is_some() {
                 node_rects.push((node_idx, response.final_rect));
             }
@@ -1101,6 +1118,10 @@ where
     let mut hovered_wire_disconnect = false;
     let mut wire_shapes = Vec::new();
 
+    // triq: how far a wire that is taken round its nodes keeps from them.
+    let clearance = style.get_pin_size(ui.style()) * 1.5;
+    let all_cards: Vec<Rect> = cards.values().copied().collect();
+
     // Draw and interact with wires
     for wire in snarl.wires.iter() {
         let Some(from_r) = output_info.get(&wire.out_pin) else {
@@ -1108,6 +1129,13 @@ where
         };
         let Some(to_r) = input_info.get(&wire.in_pin) else {
             continue;
+        };
+        // triq: a wire that goes back is taken round the nodes it is between.
+        let around = match (cards.get(&wire.out_pin.node), cards.get(&wire.in_pin.node)) {
+            (Some(source), Some(target)) if style.get_wires_go_round() => round(
+                from_r.pos, to_r.pos, *source, *target, &all_cards, clearance,
+            ),
+            _ => None,
         };
 
         if !snarl_state.has_new_wires() && snarl_resp.contains_pointer() && hovered_wire.is_none() {
@@ -1131,6 +1159,7 @@ where
                     latest_pos,
                     wire_width.max(2.0),
                     pick_wire_style(from_r.wire_style, to_r.wire_style),
+                    around,
                 );
 
                 if wire_hit {
@@ -1173,6 +1202,7 @@ where
                     Stroke::new(draw_width + wider, glow.gamma_multiply(0.25)),
                     wire_threshold,
                     pick_wire_style(from_r.wire_style, to_r.wire_style),
+                    around,
                 );
             }
         }
@@ -1193,6 +1223,7 @@ where
             Stroke::new(draw_width, color),
             wire_threshold,
             pick_wire_style(from_r.wire_style, to_r.wire_style),
+            around,
         );
     }
 
@@ -1422,6 +1453,7 @@ where
                     Stroke::new(wire_width, to_r.wire_color),
                     wire_threshold,
                     to_r.wire_style,
+                    None,
                 );
             }
         }
@@ -1442,6 +1474,7 @@ where
                     Stroke::new(wire_width, from_r.wire_color),
                     wire_threshold,
                     from_r.wire_style,
+                    None,
                 );
             }
         }

@@ -810,6 +810,8 @@ impl Contents {
             wire_width: Some(3.2),
             wire_smoothness: Some(1.6),
             wire_style: Some(WireStyle::Bezier5),
+            // A wire that goes back, to an input left of its output, would pass behind both cards.
+            wires_go_round: Some(true),
             node_layout: Some(NodeLayout::coil().with_min_pin_row_height(graph::ROW).with_equal_pin_rows()),
             min_scale: Some(SMALLEST),
             ..SnarlStyle::new()
