@@ -43,7 +43,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use triq::{Inventory, NodeInfo};
+use triq::{Inventory, NodeInfo, NodeState};
 use triq_snarl::ui::{NodeLayout, PinPlacement, SnarlStyle, SnarlWidget, WireStyle};
 use triq_snarl::{InPinId, OutPinId, Snarl};
 use triq_views::panes;
@@ -630,28 +630,70 @@ impl Contents {
                     };
                     ui.weak(format!("pool {}: {} threads{kind}", pool.name, pool.threads));
                 }
-                for factory in &inventory.factories {
-                    // A kind may be several nodes that are created together, as a group. Its
-                    // button says so, and is told from one that makes a node by the line around it.
-                    let new = match &factory.group {
-                        None => ui.button(format!("New {}", factory.kind)),
-                        Some(group) => {
-                            let line = ui.visuals().widgets.inactive.fg_stroke;
-                            let new = egui::Button::new(format!("New group {}", factory.kind)).stroke(line);
-                            ui.add(new)
-                                .on_hover_text(format!("A group of {} nodes, wired to each other", group.nodes.len()))
-                        }
-                    };
-                    if new.clicked() {
-                        (self.focus, self.reveal) = (Focus::Form(Form::new(inventory, factory)), true);
+                // What it offers to make and what it has are apart, each under a line that says
+                // which it is: the kinds that make a node, the kinds that make a group of nodes
+                // that are wired to each other, and the nodes it has.
+                let under = |ui: &mut Ui, words: &str| {
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(words).small().weak());
+                };
+                let (groups, kinds): (Vec<_>, Vec<_>) =
+                    inventory.factories.iter().partition(|factory| factory.group.is_some());
+                let mut picked = None;
+                if !kinds.is_empty() {
+                    under(ui, "MAKE A NODE");
+                }
+                for factory in kinds {
+                    if ui.button(format!("New {}", factory.kind)).clicked() {
+                        picked = Some(factory);
                     }
                 }
+                if !groups.is_empty() {
+                    under(ui, "MAKE A GROUP OF NODES");
+                }
+                for factory in groups {
+                    // Its button is told from one that makes a node at a glance: it has a line
+                    // around it and is of the colour of what is chosen, and beside it is how
+                    // many nodes it makes.
+                    let nodes = factory.group.as_ref().map_or(0, |group| group.nodes.len());
+                    let (line, fill) =
+                        (ui.visuals().widgets.inactive.fg_stroke, ui.visuals().selection.bg_fill.gamma_multiply(0.55));
+                    let new = egui::Button::new(format!("New group {}", factory.kind)).stroke(line).fill(fill);
+                    ui.horizontal(|ui| {
+                        let about = format!("A group of {nodes} nodes, wired to each other");
+                        if ui.add(new).on_hover_text(about).clicked() {
+                            picked = Some(factory);
+                        }
+                        ui.label(egui::RichText::new(format!("{nodes} nodes")).small().weak());
+                    });
+                }
+                if let Some(factory) = picked {
+                    (self.focus, self.reveal) = (Focus::Form(Form::new(inventory, factory)), true);
+                }
+                if !inventory.nodes.is_empty() {
+                    under(ui, "ITS NODES");
+                }
+                let colour = self.colors.of(&inventory.runtime, ui.visuals().dark_mode);
                 for node in &inventory.nodes {
                     let key = format!("{}/{}", inventory.runtime, node.name);
                     let focused = matches!(&self.focus, Focus::Node { key: focus, .. } if *focus == key);
-                    if ui.selectable_label(focused, &node.name).clicked() {
-                        (self.focus, self.reveal) = (Focus::node(key, &self.real, &node.params), true);
-                    }
+                    ui.horizontal(|ui| {
+                        // Before its name a mark in its runtime's colour: full while it runs,
+                        // a ring while it is paused, and a red one where it stopped.
+                        let (mark, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                        match &node.state {
+                            NodeState::Running => _ = ui.painter().circle_filled(mark.center(), 3.5, colour),
+                            NodeState::Paused => {
+                                _ = ui.painter().circle_stroke(mark.center(), 3.0, Stroke::new(1.5, colour))
+                            }
+                            NodeState::Stopped(_) => {
+                                _ = ui.painter().circle_filled(mark.center(), 3.5, ui.visuals().error_fg_color)
+                            }
+                        }
+                        if ui.selectable_label(focused, &node.name).clicked() {
+                            (self.focus, self.reveal) = (Focus::node(key, &self.real, &node.params), true);
+                        }
+                    });
                 }
                 ui.separator();
             }
