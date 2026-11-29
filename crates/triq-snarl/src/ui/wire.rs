@@ -1324,3 +1324,110 @@ fn lower_bound(min: usize, max: usize, f: impl Fn(usize) -> bool) -> usize {
     // }
     // max
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CLEAR: f32 = 18.0;
+
+    /// The corners of the way a wire is taken, from its output to its input.
+    fn corners(way: &Around, from: Pos2, to: Pos2) -> [Pos2; 6] {
+        [from, pos2(way.right, from.y), pos2(way.right, way.lane), pos2(way.left, way.lane), pos2(way.left, to.y), to]
+    }
+
+    /// Whether a way passes behind a card: one of its stretches lies in it.
+    fn behind(way: &Around, from: Pos2, to: Pos2, card: Rect) -> bool {
+        let stretches = corners(way, from, to);
+        stretches.windows(2).any(|ends| card.shrink(1.0).intersects(Rect::from_two_pos(ends[0], ends[1])))
+    }
+
+    #[test]
+    fn a_wire_that_goes_back_is_taken_between_two_cards_of_which_one_is_above_the_other() {
+        // A card up on the right, with its output on its right edge; a card down on the left,
+        // with its input on its left edge.
+        let (source, target) = (
+            Rect::from_min_max(pos2(946.0, 258.0), pos2(1457.0, 388.0)),
+            Rect::from_min_max(pos2(50.0, 668.0), pos2(766.0, 838.0)),
+        );
+        let (from, to) = (pos2(1457.0, 320.0), pos2(50.0, 771.0));
+        let way = round(from, to, source, target, &[source, target], CLEAR).expect("it goes back");
+        // Out to the right of the one, across half way between them, and in from the left of the other.
+        assert_eq!((way.right, way.lane, way.left), (1457.0 + CLEAR, 528.0, 50.0 - CLEAR));
+        assert!(!behind(&way, from, to, source) && !behind(&way, from, to, target));
+
+        // Another card lies half way between them: the wire is taken across where none lies,
+        // as near to half way as that is.
+        let other = Rect::from_min_max(pos2(300.0, 500.0), pos2(600.0, 560.0));
+        let way = round(from, to, source, target, &[source, other, target], CLEAR).expect("it goes back");
+        assert_eq!(way.lane, 500.0 - CLEAR);
+        assert!(![source, other, target].into_iter().any(|card| behind(&way, from, to, card)));
+        // A card that is not under the stretch across is not in its way.
+        let aside = Rect::from_min_max(pos2(1600.0, 500.0), pos2(1800.0, 560.0));
+        assert_eq!(round(from, to, source, target, &[source, aside, target], CLEAR).map(|way| way.lane), Some(528.0));
+
+        // The other way up, the card it leaves below the one it comes to: the same.
+        let (source, target) = (target, source);
+        let (from, to) = (pos2(766.0, 730.0), pos2(946.0, 320.0));
+        assert_eq!(round(from, to, source, target, &[source, target], CLEAR), None, "its input is to the right: it does not go back");
+        let (from, to) = (pos2(1457.0, 730.0), pos2(946.0, 320.0));
+        let source = Rect::from_min_max(pos2(1000.0, 668.0), pos2(1457.0, 838.0));
+        let way = round(from, to, source, target, &[source, target], CLEAR).expect("it goes back");
+        assert_eq!(way.lane, 528.0);
+        assert!(!behind(&way, from, to, source) && !behind(&way, from, to, target));
+    }
+
+    #[test]
+    fn a_wire_that_goes_back_is_taken_round_two_cards_that_are_side_by_side_and_round_one_it_comes_back_to() {
+        // The card it leaves on the right and the one it comes to on the left, at one height:
+        // nothing is between them to go across in. It goes over both, which is nearer than under.
+        let (source, target) = (
+            Rect::from_min_max(pos2(400.0, 100.0), pos2(600.0, 300.0)),
+            Rect::from_min_max(pos2(100.0, 120.0), pos2(300.0, 260.0)),
+        );
+        let (from, to) = (pos2(600.0, 150.0), pos2(100.0, 200.0));
+        let way = round(from, to, source, target, &[source, target], CLEAR).expect("it goes back");
+        assert_eq!((way.right, way.lane, way.left), (600.0 + CLEAR, 100.0 - CLEAR, 100.0 - CLEAR));
+        assert!(!behind(&way, from, to, source) && !behind(&way, from, to, target));
+        // With its ends low on the cards it goes under them.
+        let (from, to) = (pos2(600.0, 280.0), pos2(100.0, 250.0));
+        let way = round(from, to, source, target, &[source, target], CLEAR).expect("it goes back");
+        assert_eq!(way.lane, 300.0 + CLEAR);
+
+        // A wire from a card to the same card goes round it.
+        let card = Rect::from_min_max(pos2(100.0, 100.0), pos2(300.0, 200.0));
+        let (from, to) = (pos2(300.0, 120.0), pos2(100.0, 140.0));
+        let way = round(from, to, card, card, &[card], CLEAR).expect("it goes back");
+        assert_eq!((way.right, way.lane, way.left), (300.0 + CLEAR, 100.0 - CLEAR, 100.0 - CLEAR));
+        assert!(!behind(&way, from, to, card));
+
+        // An input that is to the right of the output, with room for the wire to turn: that
+        // wire does not go back, and is drawn as it was.
+        assert_eq!(round(pos2(300.0, 120.0), pos2(300.0 + 2.0 * CLEAR, 400.0), card, target, &[], CLEAR), None);
+        assert!(round(pos2(300.0, 120.0), pos2(300.0 + CLEAR, 400.0), card, target, &[], CLEAR).is_some());
+    }
+
+    #[test]
+    fn a_wire_taken_round_is_five_stretches_with_a_rounded_turn_between_each_and_the_next() {
+        let (from, to) = (pos2(600.0, 150.0), pos2(100.0, 200.0));
+        let way = Around { right: 618.0, left: 82.0, lane: 82.0, corner: 10.0 };
+        let wire = wire_around(from, to, way);
+        assert_eq!((wire.turns, wire.segments[0].0, wire.segments[4].1), (4, from, to));
+        // Each stretch is level or upright, and each turn joins the end of one to the start
+        // of the next, a corner's radius from both.
+        for (start, end) in wire.segments {
+            assert!(start.x == end.x || start.y == end.y, "{start:?} to {end:?}");
+        }
+        for turn in 0..4 {
+            let (before, after, centre) = (wire.segments[turn].1, wire.segments[turn + 1].0, wire.turn_centers[turn]);
+            assert_eq!(wire.turn_radii[turn], 10.0);
+            assert!(((before - centre).length() - 10.0).abs() < 1e-3 && ((after - centre).length() - 10.0).abs() < 1e-3);
+            assert!((before - centre).dot(after - centre).abs() < 1e-3, "a quarter of a circle");
+        }
+        // It reaches as far as its way says, and no further.
+        assert_eq!(wire.aabb, Rect::from_min_max(pos2(82.0, 82.0), pos2(618.0, 200.0)));
+        // Where a stretch is shorter than two corners, its corners are as small as fit.
+        let tight = wire_around(from, pos2(100.0, 90.0), way);
+        assert!(tight.turn_radii[2] <= 4.0 && tight.turn_radii[3] <= 4.0, "{:?}", tight.turn_radii);
+    }
+}
