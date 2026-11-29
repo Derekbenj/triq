@@ -654,11 +654,14 @@ fn lines_that_were_pasted_together_are_changed_in_a_box_before_they_are_run() {
     assert_eq!(before_cursor(&term), "pause robot/third");
     assert!(!line_with(&pasted, "triq ▸").contains('█'), "{pasted}");
 
-    // The second line is mended: up to it, back over its last two letters, and the letter it lacked.
+    // The second line is mended: up to it, to its end, back over its last two letters, and the
+    // letter it lacked. It is as it was pasted, but for the sign of a shell before it.
     press(&mut term, KeyCode::Up);
+    assert_eq!(before_cursor(&term), "triq pause robot/");
+    press(&mut term, KeyCode::End);
     press(&mut term, KeyCode::Left);
     press(&mut term, KeyCode::Left);
-    assert_eq!(before_cursor(&term), "pause robot/sec");
+    assert_eq!(before_cursor(&term), "triq pause robot/sec");
     letter(&mut term, 'o');
     assert!(seen(&term).contains("pause robot/second"), "{}", seen(&term));
     // Backspace takes the letter before the cursor, and Delete the one under it.
@@ -667,7 +670,7 @@ fn lines_that_were_pasted_together_are_changed_in_a_box_before_they_are_run() {
     press(&mut term, KeyCode::Delete);
     assert!(seen(&term).contains("pause robot/secod"), "{}", seen(&term));
     letter(&mut term, 'n');
-    assert_eq!(before_cursor(&term), "pause robot/secon");
+    assert_eq!(before_cursor(&term), "triq pause robot/secon");
 
     // The third line is taken out, and another is added under the second and typed.
     press(&mut term, KeyCode::Down);
@@ -690,6 +693,8 @@ fn lines_that_were_pasted_together_are_changed_in_a_box_before_they_are_run() {
     assert!(seen(&term).contains("resume robot/firstresume robot/last"), "{}", seen(&term));
     ctrl(&mut term, 'k');
     assert!(seen(&term).contains("3 lines to run."), "{}", seen(&term));
+
+    picture(&term, "several", (130, 44));
 
     // Enter runs what the box holds then, one after another.
     press(&mut term, KeyCode::Enter);

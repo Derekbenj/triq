@@ -5,6 +5,7 @@
 //! the name of a program starts it, and the rest is the tool's.
 use super::draw::{button, plain, span, spread};
 use super::look::{GO, Look, STOP};
+use super::several::Several;
 use super::{Page, Term, edit};
 use crate::logic::{self, Started};
 use ratatui::Frame;
@@ -73,8 +74,9 @@ pub(super) struct Lines {
     /// try is selected.
     sheet: bool,
     picked: usize,
-    /// Lines that were pasted together, waiting to be run or forgotten.
-    batch: Vec<String>,
+    /// Lines that were pasted together, in the box where they are changed before they are run
+    /// or forgotten.
+    several: Option<Several>,
     /// The lines that wait to be run, and the one that is being done, since when.
     queue: VecDeque<String>,
     doing: Option<(u64, Instant)>,
@@ -221,28 +223,41 @@ impl Term {
     }
 
     /// Something was pasted on the command line: several lines are lines to run one after
-    /// another, which is asked first; one is typed.
+    /// another, which are put in a box to be changed first; one is typed. With the box there
+    /// already, what is pasted goes into it.
     pub(super) fn pasted(&mut self, pasted: &str) {
+        if let Some(several) = &mut self.lines.several {
+            return several.paste(pasted);
+        }
         match &logic::batch(pasted)[..] {
             [] => {}
             [one] => self.lines.line.push_str(one),
-            several => self.lines.batch = several.to_vec(),
+            several => self.lines.several = Some(Several::new(several.to_vec())),
         }
     }
 
     /// A key on the command line.
     pub(super) fn line_key(&mut self, code: KeyCode, ctrl: bool) {
+        // With lines that were pasted in their box, Esc forgets them, Enter runs what the box
+        // holds then, and every other key is the box's. Without its last line the box is gone.
+        if let Some(mut several) = self.lines.several.take() {
+            match code {
+                KeyCode::Esc => {}
+                KeyCode::Enter => {
+                    self.lines.queue.extend(several.held());
+                    self.lines.sheet = false;
+                    self.advance();
+                }
+                _ => {
+                    several.key(code, ctrl);
+                    self.lines.several = Some(several).filter(|several| !several.lines.is_empty());
+                }
+            }
+            return;
+        }
         let lines = &mut self.lines;
         match code {
-            // Lines that were pasted are forgotten; or else it is back to the programs.
-            KeyCode::Esc if !lines.batch.is_empty() => lines.batch.clear(),
             KeyCode::Esc => self.turn(Page::Programs),
-            KeyCode::Enter if !lines.batch.is_empty() => {
-                let several = std::mem::take(&mut lines.batch);
-                lines.queue.extend(several);
-                lines.sheet = false;
-                self.advance();
-            }
             // On the cheat sheet, with nothing typed, the line to try that is selected is typed.
             KeyCode::Enter if lines.sheet && lines.line.trim().is_empty() => {
                 let examples = self.examples();
@@ -296,8 +311,11 @@ impl Term {
     /// The keys of the command line, for the foot.
     pub(super) fn line_keys(&self) -> Vec<(&'static str, String)> {
         let said = |does: &str| does.to_owned();
-        if !self.lines.batch.is_empty() {
-            return vec![("Enter", said("Run them")), ("Esc", said("Forget them"))];
+        if self.lines.several.is_some() {
+            let mut all = vec![("Enter", said("Run them")), ("Esc", said("Forget them"))];
+            all.extend([("↑↓←→", said("to where a letter goes")), ("Ctrl-N", said("a new line"))]);
+            all.extend([("Ctrl-K", said("takes the line out")), ("Ctrl-U", said("empties it"))]);
+            return all;
         }
         let other = if self.lines.sheet { "Answers" } else { "Cheat sheet" };
         // The way back first: where the window is narrow, the last of them are not seen.
@@ -577,7 +595,8 @@ impl Term {
         // The line shows its end, where it is longer than there is room for.
         let run = button("Run", GO);
         let room = width.saturating_sub("triq ▸ ".chars().count() + run.width() + 1);
-        let typed = format!("{}█", lines_.line);
+        // The cursor is on the line, unless it is in the box of lines that were pasted.
+        let typed = format!("{}{}", lines_.line, if lines_.several.is_some() { "" } else { "█" });
         let typed: String = typed.chars().skip(typed.chars().count().saturating_sub(room)).collect();
         let mut top = vec![
             Line::from(vec![
@@ -597,13 +616,8 @@ impl Term {
             };
             top.push(Line::from(offers.iter().enumerate().flat_map(offer).collect::<Vec<_>>()));
         }
-        if !lines_.batch.is_empty() {
-            let about = format!(
-                "{} lines were pasted. They are run one after another, each when the one before it is done, and the first that fails is the last.",
-                lines_.batch.len()
-            );
-            top.push(Line::from(span(about, look.of(look.warn))));
-            top.extend(lines_.batch.iter().map(|line| Line::from(span(format!("  {line}"), look.of(look.ink)))));
+        if let Some(several) = &lines_.several {
+            top.extend(several.drawn(look, width));
         }
         top.push(Line::from(span("─".repeat(width), look.of(look.line))));
         let height = (top.len() as u16).min(inside.height);
@@ -618,7 +632,7 @@ impl Term {
                 scroll = picked.1 - under.height as usize;
             }
         } else if lines_.entries.is_empty() {
-            let none = "Type what you would type after triq in a terminal: list, connect and an output and an input, pause and a node, or the name of a program. Tab takes what is offered, and the arrows bring back what was typed before. Several lines pasted at once are run one after another.";
+            let none = "Type what you would type after triq in a terminal: list, connect and an output and an input, pause and a node, or the name of a program. Tab takes what is offered, and the arrows bring back what was typed before. Several lines pasted at once can be changed before they are run, one after another.";
             lines.push(Line::from(span(none, look.of(look.dim))));
         } else {
             // The newest first.
