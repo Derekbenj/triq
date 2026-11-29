@@ -31,6 +31,7 @@ usage:
   triq resume <runtime/node>
   triq remove <runtime/node>
   triq shutdown <runtime>
+  triq mend                                   clear away the services that programs left unfinished as they ended
   triq <program> [what it is told]            run triq-<program>, as triq workbench runs triq-workbench
   triq register <folder>                      find the programs of a folder from now on
   triq unregister <folder>
@@ -42,7 +43,7 @@ group: 'alpha|bravo' is every node that has alpha or bravo in one of those";
 type Passing = BTreeMap<String, f64>;
 
 /// What the tool does itself. A program is never run in the place of one of these.
-const COMMANDS: [&str; 16] = [
+const COMMANDS: [&str; 17] = [
     "list",
     "json",
     "watch",
@@ -57,6 +58,7 @@ const COMMANDS: [&str; 16] = [
     "resume",
     "remove",
     "shutdown",
+    "mend",
     "register",
     "unregister",
 ];
@@ -104,6 +106,15 @@ fn run(args: &[&str]) -> triq::Result<ExitCode> {
         ["resume", node] => on(node, Remote::resume)?,
         ["remove", node] => on(node, Remote::remove)?,
         ["shutdown", runtime] => Remote::open(runtime)?.shutdown()?,
+        ["mend"] => {
+            let cleared = triq::mend()?;
+            for service in &cleared {
+                println!("cleared {service}");
+            }
+            if cleared.is_empty() {
+                println!("nothing was left unfinished");
+            }
+        }
         ["register", folder] => {
             let cannot = |error| Error::Other(format!("could not register {folder}: {error}"));
             let whole = triq::register(std::path::Path::new(folder)).map_err(cannot)?;

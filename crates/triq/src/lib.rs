@@ -76,6 +76,7 @@ pub use rates::{Rates, Reading, seconds_between};
 pub use remote::{Remote, Watch, connect, disconnect, discover, release};
 pub use runtime::{Builder, Local, LocalFactory, LocalNode, LocalNodes, Runtime};
 pub use triq_macros::{Fields, Ports};
+pub use unfinished::mend;
 
 /// `use triq::prelude::*;` brings in everything a node needs.
 pub mod prelude {

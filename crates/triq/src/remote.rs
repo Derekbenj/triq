@@ -97,7 +97,7 @@ pub fn release() {
 /// A program that ends badly can leave a service behind that nobody holds and
 /// that iceoryx2 never clears away. Such a one is not a runtime, and is passed
 /// over without being opened.
-fn held(service: Option<&ServiceDynamicDetails<Svc>>) -> bool {
+pub(crate) fn held(service: Option<&ServiceDynamicDetails<Svc>>) -> bool {
     service.is_some_and(|service| !service.nodes.is_empty())
 }
 
