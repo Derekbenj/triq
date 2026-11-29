@@ -574,17 +574,193 @@ pub const ROW: f32 = 32.0;
 /// How wide the space beside a pin is, where its rate is written.
 pub const ASIDE: f32 = 48.0;
 
-/// Lay every card out afresh, each one column right of whatever feeds it.
+/// The room that tidying leaves between cards: across for the wires that turn there, and down
+/// for those that go across between two cards.
+const ROOM: Vec2 = vec2(120.0, 56.0);
+/// And between two lots of cards that have nothing to do with each other.
+const APART: f32 = 90.0;
+
+/// A wire as tidying sees it: the card it leaves and the row of its pin there, and the card
+/// it comes to and the row of its pin there.
+struct Wire {
+    from: usize,
+    out: usize,
+    to: usize,
+    into: usize,
+}
+
+/// How far below the top of its card the pin of a row is.
+fn pin(row: usize) -> f32 {
+    54.0 + (ROW + 4.0) * row as f32
+}
+
+/// Lay every card out afresh, by what feeds what.
+///
+/// - Cards that are wired together, directly or by way of others, are a lot of their own.
+///   The lots are one under another, the one with the most cards first, so that no wire of
+///   one crosses another.
+/// - In a lot, a card is a column to the right of every card that feeds it, and the cards of
+///   a column begin at one place across. Where the wires make a loop, one of them leads
+///   back: as few as may be, and into the card that feeds the most.
+/// - Down a column the cards are in the order of what they are wired to, each as near to
+///   level with it as the others leave room for: a wire between two cards that only talk to
+///   each other is level, and wires cross no more than they must.
+/// - The two cards that stand for the outside of a group go to the ends: the one for what
+///   comes in left of all the others, and the one for what goes out right of them.
 pub fn tidy(snarl: &mut Snarl<Card>) {
-    let cards = sources_first(snarl.nodes().cloned().collect());
-    let mut placed: Vec<(Pos2, &Card)> = Vec::new();
-    for card in &cards {
-        placed.push((place(&placed, card), card));
-    }
-    let places: HashMap<String, Pos2> = placed.into_iter().map(|(place, card)| (card.key(), place)).collect();
+    let mut cards: Vec<Card> = snarl.nodes().cloned().collect();
+    cards.sort_by_key(Card::key);
+    let places = tidied(&cards);
     for (_, drawn) in snarl.nodes_ids_data_mut() {
-        drawn.pos = places[&drawn.value.key()];
+        if let Some(card) = cards.iter().position(|card| card.key() == drawn.value.key()) {
+            drawn.pos = places[card];
+        }
     }
+}
+
+/// Where tidying puts each of some cards.
+fn tidied(cards: &[Card]) -> Vec<Pos2> {
+    let outside = |card: usize| matches!(cards[card].kind, Kind::Entry { .. } | Kind::Exit { .. });
+    let mut wires = Vec::new();
+    for (from, card) in cards.iter().enumerate() {
+        for (to, other) in cards.iter().enumerate().filter(|(to, _)| *to != from) {
+            for (out, leaving) in card.right.iter().enumerate() {
+                let fed = other.left.iter().enumerate().filter(|(_, input)| leaving.feeds(input));
+                wires.extend(fed.map(|(into, _)| Wire { from, out, to, into }));
+            }
+        }
+    }
+    // The lots: which cards are wired together, of those that are not the outside of a group.
+    let mut lot: Vec<usize> = (0..cards.len()).collect();
+    for wire in wires.iter().filter(|wire| !outside(wire.from) && !outside(wire.to)) {
+        let (stays, goes) = (lot[wire.from], lot[wire.to]);
+        lot.iter_mut().filter(|lot| **lot == goes).for_each(|lot| *lot = stays);
+    }
+    let mut lots: Vec<Vec<usize>> = Vec::new();
+    for card in (0..cards.len()).filter(|card| !outside(*card)) {
+        match lots.iter_mut().find(|members| lot[members[0]] == lot[card]) {
+            Some(members) => members.push(card),
+            None => lots.push(vec![card]),
+        }
+    }
+    lots.sort_by_key(|members| std::cmp::Reverse(members.len()));
+
+    let mut places = vec![pos2(LEFT, TOP); cards.len()];
+    let mut top = TOP;
+    for members in &lots {
+        let order = in_order(members, &wires);
+        let before = |wire: &&Wire| {
+            let place = |card: usize| order.iter().position(|member| *member == card);
+            matches!((place(wire.from), place(wire.to)), (Some(from), Some(to)) if from < to)
+        };
+        let forward: Vec<&Wire> = wires.iter().filter(before).collect();
+        // Its column: one on from the furthest of what feeds it. A card that nothing feeds
+        // is the column before the first card it feeds.
+        let mut column = vec![0usize; cards.len()];
+        for card in &order {
+            let feeders = forward.iter().filter(|wire| wire.to == *card).map(|wire| column[wire.from] + 1);
+            column[*card] = feeders.max().unwrap_or(0);
+        }
+        for card in order.iter().filter(|card| !forward.iter().any(|wire| wire.to == **card)) {
+            let fed = forward.iter().filter(|wire| wire.from == *card).map(|wire| column[wire.to]);
+            column[*card] = fed.min().map_or(0, |first| first.saturating_sub(1));
+        }
+        let columns = order.iter().map(|card| column[*card]).max().unwrap_or(0) + 1;
+        let in_column =
+            |at: usize| -> Vec<usize> { order.iter().copied().filter(|card| column[*card] == at).collect() };
+        let mut across = LEFT;
+        for at in 0..columns {
+            in_column(at).iter().for_each(|card| places[*card].x = across);
+            across += in_column(at).iter().map(|card| size(&cards[*card]).x).fold(0.0, f32::max) + ROOM.x;
+        }
+        // Down each column: every card as near to level with what it is wired to as the cards
+        // over it leave room for. Once by what feeds each, once by what each feeds, which
+        // puts the cards that nothing feeds, and once more by what feeds each.
+        let mut down = vec![0.0f32; cards.len()];
+        for sweep in 0..3 {
+            let by_feeders = sweep % 2 == 0;
+            let across: Vec<usize> = if by_feeders { (0..columns).collect() } else { (0..columns).rev().collect() };
+            for at in across {
+                let level = |card: usize| {
+                    let with: Vec<f32> = forward
+                        .iter()
+                        .filter(|wire| if by_feeders { wire.to == card } else { wire.from == card })
+                        .map(|wire| match by_feeders {
+                            true => down[wire.from] + pin(wire.out) - pin(wire.into),
+                            false => down[wire.to] + pin(wire.into) - pin(wire.out),
+                        })
+                        .collect();
+                    if with.is_empty() { down[card] } else { with.iter().sum::<f32>() / with.len() as f32 }
+                };
+                let mut wanted: Vec<(f32, usize)> = in_column(at).into_iter().map(|card| (level(card), card)).collect();
+                wanted.sort_by(|one, other| one.0.total_cmp(&other.0).then(one.1.cmp(&other.1)));
+                let mut under = f32::MIN;
+                for (level, card) in wanted {
+                    down[card] = level.max(under);
+                    under = down[card] + size(&cards[card]).y + ROOM.y;
+                }
+            }
+        }
+        let highest = order.iter().map(|card| down[*card]).fold(f32::MAX, f32::min);
+        order.iter().for_each(|card| places[*card].y = top + down[*card] - highest);
+        top = order.iter().map(|card| places[*card].y + size(&cards[*card]).y).fold(top, f32::max) + APART;
+    }
+
+    // The outside of a group: what comes in is left of everything, which makes room for it,
+    // and what goes out is right of everything. Each is level with what it is wired to.
+    let level = |card: usize, places: &[Pos2]| {
+        let with: Vec<f32> = wires
+            .iter()
+            .filter_map(|wire| match (wire.from == card, wire.to == card) {
+                (true, _) => Some(places[wire.to].y + pin(wire.into) - pin(wire.out)),
+                (_, true) => Some(places[wire.from].y + pin(wire.out) - pin(wire.into)),
+                _ => None,
+            })
+            .collect();
+        if with.is_empty() { TOP } else { (with.iter().sum::<f32>() / with.len() as f32).max(TOP) }
+    };
+    for card in (0..cards.len()).filter(|card| matches!(cards[*card].kind, Kind::Entry { .. })) {
+        let room = size(&cards[card]).x + ROOM.x;
+        (0..cards.len()).filter(|other| !outside(*other)).for_each(|other| places[other].x += room);
+        places[card] = pos2(LEFT, level(card, &places));
+    }
+    for card in (0..cards.len()).filter(|card| matches!(cards[*card].kind, Kind::Exit { .. })) {
+        let others = (0..cards.len()).filter(|other| *other != card);
+        let right = others.map(|other| places[other].x + size(&cards[other]).x).fold(LEFT, f32::max);
+        places[card] = pos2(right + ROOM.x, level(card, &places));
+    }
+    places
+}
+
+/// Some cards that are wired together, in the order data passes through them: every card
+/// after the cards that feed it, as far as loops allow. Where every card that is left is fed
+/// by another that is left, they are in a loop, and one of its wires must lead back: the
+/// next card is then the one that feeds the most more than it is fed, which leaves the
+/// fewest wires to lead back; of two such, the one that the cards before it feed.
+fn in_order(members: &[usize], wires: &[Wire]) -> Vec<usize> {
+    let (mut first, mut last, mut left) = (Vec::new(), Vec::new(), members.to_vec());
+    while !left.is_empty() {
+        let fed_by = |card: usize, among: &[usize]| {
+            wires.iter().filter(|wire| wire.to == card && among.contains(&wire.from)).count() as isize
+        };
+        let feeds =
+            |card: usize| wires.iter().filter(|wire| wire.from == card && left.contains(&wire.to)).count() as isize;
+        let unfed = left.iter().copied().find(|card| fed_by(*card, &left) == 0);
+        let feeding_none = left.iter().copied().find(|card| feeds(*card) == 0);
+        let (next, early) = match (unfed, feeding_none) {
+            (Some(card), _) => (card, true),
+            (None, Some(card)) => (card, false),
+            (None, None) => {
+                let most = left.iter().copied().max_by_key(|card| {
+                    (feeds(*card) - fed_by(*card, &left), fed_by(*card, &first), std::cmp::Reverse(*card))
+                });
+                (most.expect("a card that is left"), true)
+            }
+        };
+        left.retain(|card| *card != next);
+        if early { first.push(next) } else { last.push(next) }
+    }
+    first.into_iter().chain(last.into_iter().rev()).collect()
 }
 
 /// Each card after the cards that feed it, as far as loops allow.
