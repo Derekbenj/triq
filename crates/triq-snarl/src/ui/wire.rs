@@ -1307,30 +1307,27 @@ pub fn round(
     };
     // How far right and left it goes at the least, and how high it may go across: the places
     // nearest to where it would go alone first.
-    let (right, left, lanes): (f32, f32, Vec<f32>) = match between {
-        Some((upper, lower)) => {
-            let middle = f32::midpoint(upper, lower);
-            let steps = ((lower - upper) / clearance) as usize;
-            let aside = (1..=steps).flat_map(|step| [-(step as f32), step as f32]);
-            let beside = aside
-                .map(|step| step.mul_add(clearance, middle))
-                .filter(|lane| upper < *lane && *lane < lower);
-            (
-                from.x + clearance,
-                to.x - clearance,
-                std::iter::once(middle).chain(beside).collect(),
-            )
-        }
-        None => {
-            let over = source.top().min(target.top()) - clearance;
-            let under = source.bottom().max(target.bottom()) + clearance;
-            let far = |lane: &f32| (from.y - lane).abs() + (to.y - lane).abs();
-            let outwards = (0..32).map(|step| step as f32 * clearance);
-            let mut lanes: Vec<f32> = outwards.flat_map(|out| [over - out, under + out]).collect();
-            lanes.sort_by(|one, other| far(one).total_cmp(&far(other)));
-            let right = source.right().max(target.right()) + clearance;
-            (right, source.left().min(target.left()) - clearance, lanes)
-        }
+    let (right, left, lanes): (f32, f32, Vec<f32>) = if let Some((upper, lower)) = between {
+        let middle = f32::midpoint(upper, lower);
+        let steps = ((lower - upper) / clearance) as usize;
+        let aside = (1..=steps).flat_map(|step| [-(step as f32), step as f32]);
+        let beside = aside
+            .map(|step| step.mul_add(clearance, middle))
+            .filter(|lane| upper < *lane && *lane < lower);
+        (
+            from.x + clearance,
+            to.x - clearance,
+            std::iter::once(middle).chain(beside).collect(),
+        )
+    } else {
+        let over = source.top().min(target.top()) - clearance;
+        let under = source.bottom().max(target.bottom()) + clearance;
+        let far = |lane: &f32| (from.y - lane).abs() + (to.y - lane).abs();
+        let outwards = (0..32).map(|step| step as f32 * clearance);
+        let mut lanes: Vec<f32> = outwards.flat_map(|out| [over - out, under + out]).collect();
+        lanes.sort_by(|one, other| far(one).total_cmp(&far(other)));
+        let right = source.right().max(target.right()) + clearance;
+        (right, source.left().min(target.left()) - clearance, lanes)
     };
     // Whether a node lies under a stretch across that is so high, or nearly; and whether a
     // stretch is where one of another wire is.
