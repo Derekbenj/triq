@@ -54,6 +54,8 @@ fn term(tag: &str, programs: Vec<(String, PathBuf)>) -> Term {
     )
     .1;
     site.choice = folder(tag, "chosen").join("records");
+    // Drawn of the squares that every terminal draws, whichever terminal the tests are run in.
+    std::fs::write(site.choice.with_file_name("letters"), "squares").expect("what was chosen");
     let mut term = Term::new(site);
     term.tick();
     term
@@ -391,6 +393,67 @@ fn quit_asks_whether_what_runs_is_stopped_or_left_running_and_ctrl_c_leaves_it()
     letter(&mut term, '/');
     ctrl(&mut term, 'c');
     assert_eq!(term.over(), Some(true));
+}
+
+#[test]
+fn the_name_and_the_headings_are_drawn_of_finer_squares_where_that_is_chosen() {
+    use triq_serve::term::look::{DARK, fine};
+    // How many of the letters drawn are octants, where the tabs are, and how many lines the
+    // heading under some words is high.
+    let finely = |seen: &str| seen.chars().filter(|letter| ('\u{1CD00}'..='\u{1CDE5}').contains(letter)).count();
+    let tabs = |seen: &str| seen.lines().position(|line| line.contains("Programs") && line.contains("Command line"));
+    let high = |seen: &str, over: &str| {
+        let lines: Vec<&str> = seen.lines().collect();
+        let at = lines.iter().position(|line| line.contains(over)).unwrap_or_else(|| panic!("no {over}:\n{seen}"));
+        lines[at + 1..].iter().take_while(|line| !line.trim().is_empty()).count()
+    };
+    // Of the squares every terminal draws: the top is four lines, and a heading three.
+    let mut term = term("letters", Vec::new());
+    let squares = seen(&term);
+    assert_eq!((finely(&squares), tabs(&squares), high(&squares, "STARTED HERE")), (0, Some(5), 3), "{squares}");
+
+    // In the settings, l chooses the other, and says which it is.
+    letter(&mut term, ',');
+    let asked = seen(&term);
+    assert!(line_with(&asked, "l Fine").contains("Squares"), "{asked}");
+    letter(&mut term, 'l');
+    press(&mut term, KeyCode::Esc);
+    // The name is the page's own letters now, five lines high in a top of six; and a heading
+    // is the page's letters too, two lines high. Both are octants, in the colours they had.
+    let finer = seen(&term);
+    picture(&term, "fine", (130, 44));
+    assert_eq!(
+        (tabs(&finer), high(&finer, "STARTED HERE"), high(&finer, "AS FROM A TERMINAL")),
+        (Some(7), 2, 2),
+        "{finer}"
+    );
+    assert!(finely(&finer) > 60, "{finer}");
+    let buffer = buffer(&term, 130, 44);
+    let coloured = |colour: Color| (0..6).any(|y| (0..30).any(|x| buffer[(x, y)].fg == colour));
+    assert!(
+        [DARK.pink[0], DARK.yellow[0], DARK.cyan[0], DARK.green[0]].into_iter().all(coloured),
+        "the name has its four colours"
+    );
+    // In a low window a heading is in letters, as it is of either squares.
+    assert!(low(&term).contains("RUNNING") && tabs(&low(&term)) == Some(7), "{}", low(&term));
+
+    // It is remembered beside where the theme is, for the next time.
+    let site = term.into_site();
+    assert_eq!(std::fs::read_to_string(site.choice.with_file_name("letters")).expect("what was chosen"), "fine");
+    let mut again = Term::new(site);
+    again.tick();
+    assert_eq!(tabs(&seen(&again)), Some(7));
+    letter(&mut again, ',');
+    letter(&mut again, 'l');
+    press(&mut again, KeyCode::Esc);
+    assert_eq!((finely(&seen(&again)), tabs(&seen(&again))), (0, Some(5)));
+
+    // With nothing chosen it is as the terminal is known to draw: a terminal cannot be asked
+    // whether it draws octants, and one that does not shows a box for each.
+    assert_eq!(
+        [fine("fine", ""), fine("squares", "rex"), fine("", "rex"), fine("", "xterm"), fine("", "")],
+        [true, false, true, false, false]
+    );
 }
 
 #[test]
