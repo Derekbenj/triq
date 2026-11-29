@@ -321,13 +321,27 @@ fn a_list_is_narrowed_to_the_nodes_a_pattern_is_found_in_and_a_port_has_how_fast
     let offer = |line: &str| offers(line, &words(&["list", "watch"]), &[], &machine);
     assert_eq!([offer("list "), offer("watch --f")], [["--filter"], ["--filter"]]);
     assert!(offer("watch --filter ").is_empty() && offer("list --filter imu ").is_empty());
-    // How fast samples pass through a port is written as the workbench writes it: nothing for
-    // a port that has no rate yet.
-    let rates = json!({ "robot/imu/pose": 400.2, "robot/imu/ticks": 59.94, "robot/smoother/raw": 9.94, "robot/smoother/smooth": 1, "desk/viewer/pose": 0 });
-    let ports =
-        ["robot/imu/pose", "robot/imu/ticks", "robot/smoother/raw", "robot/smoother/smooth", "desk/viewer/pose"];
-    assert_eq!(ports.map(|port| rate(&rates, port)), ["400/s", "60/s", "9.9/s", "1.0/s", "0/s"]);
+    // How fast samples pass through a port is written as the tool writes it: nothing for a
+    // port that has no rate yet, and two decimals under one a second.
+    let passing = |per_second: f64| json!({ "per_second": per_second, "silent": null });
+    let mut rates = json!({ "robot/imu/pose": passing(400.2), "robot/imu/ticks": passing(59.94), "robot/smoother/raw": passing(9.94), "robot/smoother/smooth": passing(1.0), "desk/viewer/pose": passing(0.0), "desk/slow/in": passing(1.0 / 3.0) });
+    let ports = [
+        "robot/imu/pose",
+        "robot/imu/ticks",
+        "robot/smoother/raw",
+        "robot/smoother/smooth",
+        "desk/viewer/pose",
+        "desk/slow/in",
+    ];
+    assert_eq!(ports.map(|port| rate(&rates, port)), ["400/s", "60/s", "9.9/s", "1.0/s", "0/s", "0.33/s"]);
     assert_eq!(rate(&rates, "desk/viewer/count"), "");
+    // A port whose next sample is late says for how many whole seconds nothing came, from the first on.
+    rates["desk/slow/in"]["silent"] = json!(5.2);
+    rates["robot/smoother/smooth"]["silent"] = json!(0.7);
+    assert_eq!(
+        ["desk/slow/in", "robot/smoother/smooth"].map(|port| rate(&rates, port)),
+        ["0.33/s (0 for 5 s)", "1.0/s"]
+    );
 }
 
 #[test]

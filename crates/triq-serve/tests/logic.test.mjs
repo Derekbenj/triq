@@ -202,9 +202,14 @@ test('a list is narrowed to the nodes a pattern is found in, and a port has how 
   // The word is offered after either command, and nothing after it: a pattern is anything.
   const offer = (line) => offers(line, ['list', 'watch'], [], MACHINE);
   assert.deepEqual([offer('list '), offer('watch --f'), offer('watch --filter '), offer('list --filter imu ')], [['--filter'], ['--filter'], [], []]);
-  // How fast samples pass through a port is written as the workbench writes it: nothing for a port that has no rate yet.
-  const rates = { 'robot/imu/pose': 400.2, 'robot/imu/ticks': 59.94, 'robot/smoother/raw': 9.94, 'robot/smoother/smooth': 1, 'desk/viewer/pose': 0 };
-  assert.deepEqual(['robot/imu/pose', 'robot/imu/ticks', 'robot/smoother/raw', 'robot/smoother/smooth', 'desk/viewer/pose', 'desk/viewer/count'].map((port) => rate(rates, port)), ['400/s', '60/s', '9.9/s', '1.0/s', '0/s', '']);
+  // How fast samples pass through a port is written as the tool writes it: nothing for a port that has no rate yet, and two decimals under one a second.
+  const passing = (per_second) => ({ per_second, silent: null });
+  const rates = { 'robot/imu/pose': passing(400.2), 'robot/imu/ticks': passing(59.94), 'robot/smoother/raw': passing(9.94), 'robot/smoother/smooth': passing(1), 'desk/viewer/pose': passing(0), 'desk/slow/in': passing(1 / 3) };
+  assert.deepEqual(['robot/imu/pose', 'robot/imu/ticks', 'robot/smoother/raw', 'robot/smoother/smooth', 'desk/viewer/pose', 'desk/slow/in', 'desk/viewer/count'].map((port) => rate(rates, port)), ['400/s', '60/s', '9.9/s', '1.0/s', '0/s', '0.33/s', '']);
+  // A port whose next sample is late says for how many whole seconds nothing came, from the first on.
+  rates['desk/slow/in'].silent = 5.2;
+  rates['robot/smoother/smooth'].silent = 0.7;
+  assert.deepEqual(['desk/slow/in', 'robot/smoother/smooth'].map((port) => rate(rates, port)), ['0.33/s (0 for 5 s)', '1.0/s']);
 });
 
 test('what the tool printed is read as what it is', () => {

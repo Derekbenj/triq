@@ -54,7 +54,7 @@ fn the_feed_says_how_fast_samples_pass_through_each_port() -> triq::Result {
     runtime.connect("bench/feed", "bench/probe")?;
     let feed = Feed::start();
     let (sent, heard) = (format!("{name}/bench/feed"), format!("{name}/bench/probe"));
-    let rate = |port: &String| feed.rates().get(port).copied();
+    let rate = |port: &String| feed.rates().get(port).map(|rate| rate.per_second);
     // One look at the machine says nothing of how fast. After two, a port that nothing passes
     // through has a rate of none a second.
     assert_eq!((rate(&sent), rate(&heard)), (None, None));
