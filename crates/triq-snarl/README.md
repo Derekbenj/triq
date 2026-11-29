@@ -17,7 +17,7 @@ start.
 | triq | the node in focus, and the menu of a node, behave as the workbench needs |
 | triq | a click on empty canvas lets go of the selection, and a wire can glow |
 | triq | the header of a node can fade through several colours |
-| triq | a wire that goes back, to an input that is not to the right of its output, can be taken round the two nodes it is between (`SnarlStyle::wires_go_round`), where it passed behind both |
+| triq | a wire that would pass behind a node can be drawn of level and upright stretches that keep clear of the nodes and of each other (`SnarlStyle::wires_go_round`): one that goes back, to an input that is not to the right of its output, and one that goes forward with a node in its way |
 | here | [egui-scale](https://github.com/zakarumych/egui-scale) by Zakarum, as Rafael Amador ported it to egui 0.37, is a module of this crate (`src/egui_scale.rs`): it has no release for egui 0.37, and a crate on crates.io may only depend on crates that are there |
 | here | the optional `egui-probe` support is left out, for the same reason |
 

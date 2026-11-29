@@ -913,20 +913,34 @@ In `Runtimes`, `Graph` and `Details`:
   those: with two rigs on one controller, a click on one rig greys the other and what hangs on
   it. A click beside the cards brings the colours back.
 - Wires are drawn behind the cards. A wire to an input that is to the right of its output is a
-  curve from the one to the other. A wire that goes back, to an input that is not to the right
-  of its output, as one of the wires of any loop does, would turn round right behind its
-  output and pass behind both of its cards, with neither end to be seen. It is taken round
-  them instead: out to the right of the card it leaves, across between the two cards or over
-  or under both, and into the card it comes to from the left, with rounded corners. Across, it
-  keeps clear of other cards where there is room for that; on its way down or up it may still
-  pass behind a card that is neither of its ends.
+  curve from the one to the other, unless the curve would pass behind a card on its way.
+  Then, and for a wire that goes back, to an input that is not to the right of its output, as
+  one of the wires of any loop does, it is drawn of level and upright stretches with rounded
+  corners, which keep clear of the cards: out to the right of the card it leaves, across
+  where no card lies under it, and into the card it comes to from the left. A wire that goes
+  back goes across between its two cards, or over or under both where they are side by side.
+  No two such wires share a stretch: each goes across beside the others, and up and down
+  beyond them. On its way up or down such a wire may still pass behind a card.
+- `Tidy` lays the cards out afresh, by what feeds what. Cards that are wired together are a
+  lot of their own, and the lots are one under another, the largest first, so that no wire of
+  one crosses another's. In a lot every card is a column to the right of what feeds it, the
+  cards of a column begin at one place across, and down a column each card is as near to
+  level with what it is wired to as the others leave room for: two cards that only talk to
+  each other are side by side with a level wire between them. Of the wires of a loop one
+  leads back, into the card that feeds the most. `Fit` brings every card into view.
 - The box over `Runtimes` finds runtimes: type part of a name, or a process as `Runtimes` writes
   it, and those that have every word in their name or in their process are listed alone. A
   word is a pattern, as `triq list --filter` takes one: `alpha|bravo` is either.
+- Under each runtime in `Runtimes`, what it offers to make and what it has are apart, each
+  under a line that says which it is: `MAKE A NODE`, with a button for each kind of node;
+  `MAKE A GROUP OF NODES`, with a button for each kind that is several nodes wired to each
+  other; and `ITS NODES`. A button for a group is told from the others at a glance: it has a
+  line around it and the colour of what is chosen, says `New group pair` where the other says
+  `New filter`, and has beside it how many nodes it makes. A node has a mark in its runtime's
+  colour before its name: full while it runs, a ring while it is paused, red where it stopped.
 - Click a kind in `Runtimes` to create a node: name, thread or pool, settings. The form stays after
-  `Create`, under the next name that is free, for another node of the kind. A kind that is a group
-  of nodes says so on its button, `New group pair` beside `New filter`, and has a line around
-  it; it asks only for a name, and says which nodes it creates.
+  `Create`, under the next name that is free, for another node of the kind. A kind that is a
+  group of nodes asks only for a name, and says which nodes it creates.
 - Drag from an output pin to an input pin to connect them. Only pins of the same message type snap together.
 - Right-click a wire or a pin to disconnect it.
 - Click a node to see where it runs (its runtime, the process, the thread or pool), its counters

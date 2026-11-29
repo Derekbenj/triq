@@ -2,6 +2,21 @@
 
 ## Not yet released
 
+- **`Tidy` lays the graph out in columns, lot by lot.** Each card went a column to the right
+  of whatever fed it and under whatever was there: columns did not line up, two cards that
+  only talked to each other could be far apart with the wires of others across theirs, and
+  the cards of a loop were put where the order they came in happened to. Cards that are wired
+  together are now a lot of their own, one lot under another; every card of a lot has a
+  column, a column on from the furthest of what feeds it; and down a column each card is
+  level with what it is wired to where there is room. Of a loop one wire leads back.
+- **A wire that would pass behind a card is drawn round it.** A wire that goes forward was a
+  curve whatever was in its way. Where the curve would pass behind a card that is neither of
+  its ends, it is drawn of level and upright stretches that keep clear of the cards, as a
+  wire that goes back is.
+- **The list of runtimes tells what a runtime offers from what it has.** Its kinds, its kinds
+  of group and its nodes are each under a line that says which they are; a button that makes
+  a group has the colour of what is chosen and how many nodes it makes beside it; and a node
+  has a mark before its name that says whether it runs.
 - **Lines pasted on the page's command line can be changed before they are run.** Several
   lines pasted at once were shown as they were, to be run or forgotten. They are in a box that
   is typed in now: a line is changed, taken out or added there, and `Run them` runs what the
