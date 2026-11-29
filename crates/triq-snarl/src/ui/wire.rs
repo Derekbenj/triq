@@ -1522,7 +1522,7 @@ mod tests {
             Rect::from_min_max(pos2(50.0, 668.0), pos2(766.0, 838.0)),
         );
         let (from, to) = (pos2(1457.0, 320.0), pos2(50.0, 771.0));
-        let way = round(from, to, source, target, &[source, target], CLEAR).expect("it goes back");
+        let way = round(from, to, source, target, &[source, target], &[], CLEAR).expect("it goes back");
         // Out to the right of the one, across half way between them, and in from the left of the other.
         assert_eq!(
             (way.right, way.lane, way.left),
@@ -1531,11 +1531,11 @@ mod tests {
         assert!(!behind(&way, from, to, source) && !behind(&way, from, to, target));
 
         // Another card lies half way between them: the wire is taken across where none lies,
-        // as near to half way as that is.
+        // as near to half way as that is, in steps of the room a wire keeps.
         let other = Rect::from_min_max(pos2(300.0, 500.0), pos2(600.0, 560.0));
         let way =
-            round(from, to, source, target, &[source, other, target], CLEAR).expect("it goes back");
-        assert_eq!(way.lane, 500.0 - CLEAR);
+            round(from, to, source, target, &[source, other, target], &[], CLEAR).expect("it goes back");
+        assert_eq!(way.lane, 528.0 - 3.0 * CLEAR);
         assert!(
             ![source, other, target]
                 .into_iter()
@@ -1544,7 +1544,7 @@ mod tests {
         // A card that is not under the stretch across is not in its way.
         let aside = Rect::from_min_max(pos2(1600.0, 500.0), pos2(1800.0, 560.0));
         assert_eq!(
-            round(from, to, source, target, &[source, aside, target], CLEAR).map(|way| way.lane),
+            round(from, to, source, target, &[source, aside, target], &[], CLEAR).map(|way| way.lane),
             Some(528.0)
         );
 
@@ -1552,13 +1552,13 @@ mod tests {
         let (source, target) = (target, source);
         let (from, to) = (pos2(766.0, 730.0), pos2(946.0, 320.0));
         assert_eq!(
-            round(from, to, source, target, &[source, target], CLEAR),
+            round(from, to, source, target, &[source, target], &[], CLEAR),
             None,
             "its input is to the right: it does not go back"
         );
         let (from, to) = (pos2(1457.0, 730.0), pos2(946.0, 320.0));
         let source = Rect::from_min_max(pos2(1000.0, 668.0), pos2(1457.0, 838.0));
-        let way = round(from, to, source, target, &[source, target], CLEAR).expect("it goes back");
+        let way = round(from, to, source, target, &[source, target], &[], CLEAR).expect("it goes back");
         assert_eq!(way.lane, 528.0);
         assert!(!behind(&way, from, to, source) && !behind(&way, from, to, target));
     }
@@ -1573,7 +1573,7 @@ mod tests {
             Rect::from_min_max(pos2(100.0, 120.0), pos2(300.0, 260.0)),
         );
         let (from, to) = (pos2(600.0, 150.0), pos2(100.0, 200.0));
-        let way = round(from, to, source, target, &[source, target], CLEAR).expect("it goes back");
+        let way = round(from, to, source, target, &[source, target], &[], CLEAR).expect("it goes back");
         assert_eq!(
             (way.right, way.lane, way.left),
             (600.0 + CLEAR, 100.0 - CLEAR, 100.0 - CLEAR)
@@ -1581,13 +1581,13 @@ mod tests {
         assert!(!behind(&way, from, to, source) && !behind(&way, from, to, target));
         // With its ends low on the cards it goes under them.
         let (from, to) = (pos2(600.0, 280.0), pos2(100.0, 250.0));
-        let way = round(from, to, source, target, &[source, target], CLEAR).expect("it goes back");
+        let way = round(from, to, source, target, &[source, target], &[], CLEAR).expect("it goes back");
         assert_eq!(way.lane, 300.0 + CLEAR);
 
         // A wire from a card to the same card goes round it.
         let card = Rect::from_min_max(pos2(100.0, 100.0), pos2(300.0, 200.0));
         let (from, to) = (pos2(300.0, 120.0), pos2(100.0, 140.0));
-        let way = round(from, to, card, card, &[card], CLEAR).expect("it goes back");
+        let way = round(from, to, card, card, &[card], &[], CLEAR).expect("it goes back");
         assert_eq!(
             (way.right, way.lane, way.left),
             (300.0 + CLEAR, 100.0 - CLEAR, 100.0 - CLEAR)
@@ -1618,6 +1618,47 @@ mod tests {
             )
             .is_some()
         );
+    }
+
+    #[test]
+    fn two_wires_that_are_taken_round_share_no_stretch() {
+        // Whether two ways would be drawn as one line somewhere.
+        let shared = |one: &[(Pos2, Pos2); 5], other: &[(Pos2, Pos2); 5]| {
+            one.iter().any(|stretch| other.iter().any(|taken| shares(*stretch, *taken, CLEAR)))
+        };
+        // A loop of two cards, one above the other: a wire from the upper to the lower, and
+        // one from the lower back to the upper. Both go back, and both across between the two.
+        let (upper, lower) = (
+            Rect::from_min_max(pos2(946.0, 258.0), pos2(1457.0, 388.0)),
+            Rect::from_min_max(pos2(50.0, 668.0), pos2(766.0, 838.0)),
+        );
+        let (down, up) = ((pos2(1457.0, 320.0), pos2(50.0, 771.0)), (pos2(766.0, 730.0), pos2(946.0, 361.0)));
+        let cards = [upper, lower];
+        let first = round(down.0, down.1, upper, lower, &cards, &[], CLEAR).expect("it goes back");
+        let taken = stretches(down.0, down.1, &first);
+        // Asked for alone, the second would be taken across half way too: as one line with the first.
+        let alone = round(up.0, up.1, lower, upper, &cards, &[], CLEAR).expect("it goes back");
+        assert_eq!((first.lane, alone.lane), (528.0, 528.0));
+        assert!(shared(&taken, &stretches(up.0, up.1, &alone)));
+        // Told of the first, it keeps the room of a wire from it, and is still between the cards.
+        let second = round(up.0, up.1, lower, upper, &cards, &taken, CLEAR).expect("it goes back");
+        assert_eq!(second.lane, 528.0 - CLEAR);
+        assert!(!shared(&taken, &stretches(up.0, up.1, &second)));
+
+        // Two wires from one card to another: they leave it one beyond the other, cross over
+        // one beside the other, and come to the other card one beyond the other.
+        let (one, two) = ((pos2(1457.0, 300.0), pos2(50.0, 720.0)), (pos2(1457.0, 340.0), pos2(50.0, 771.0)));
+        let first = round(one.0, one.1, upper, lower, &cards, &[], CLEAR).expect("it goes back");
+        let taken = stretches(one.0, one.1, &first);
+        let second = round(two.0, two.1, upper, lower, &cards, &taken, CLEAR).expect("it goes back");
+        assert_eq!((second.right, second.left), (first.right + CLEAR, first.left - CLEAR));
+        assert!(second.lane != first.lane && !shared(&taken, &stretches(two.0, two.1, &second)));
+
+        // Stretches that cross are not shared, nor are two in one line that are not beside each other.
+        let level = (pos2(0.0, 10.0), pos2(100.0, 10.0));
+        assert!(!shares(level, (pos2(50.0, 0.0), pos2(50.0, 20.0)), CLEAR));
+        assert!(!shares(level, (pos2(150.0, 10.0), pos2(300.0, 10.0)), CLEAR));
+        assert!(shares(level, (pos2(300.0, 12.0), pos2(50.0, 12.0)), CLEAR));
     }
 
     #[test]
