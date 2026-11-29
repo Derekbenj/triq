@@ -287,6 +287,40 @@ fn tidying_gives_every_step_of_a_chain_a_column_of_its_own() -> triq::Result {
 }
 
 #[test]
+fn tidying_puts_a_card_under_what_feeds_it_where_that_keeps_wires_short() -> triq::Result {
+    // A vehicle whose state every step of its stack hears: a manager, which a planner feeds
+    // too, a follower that the manager feeds, and a controller that the follower feeds and
+    // that drives the vehicle. With every step a column on from the last, the vehicle's wire
+    // to the last step would pass the others by, and the wire back would pass them all.
+    let wired = Wired::new(
+        &["planner"],
+        &["body", "manager", "follower", "cascade"],
+        &[
+            ("body", "manager"),
+            ("body", "follower"),
+            ("body", "cascade"),
+            ("planner", "manager"),
+            ("manager", "follower"),
+            ("follower", "cascade"),
+            ("cascade", "body"),
+        ],
+    )?;
+    let cards = wired.tidied();
+    // The three steps are one column, a column on from the vehicle: each under the one that
+    // feeds it, with room between the two for the wire from the one to the other.
+    let steps = ["manager", "follower", "cascade"].map(|name| cards[name]);
+    assert!(steps.iter().all(|step| step.left() == steps[0].left()), "one column: {cards:#?}");
+    assert!(cards["body"].right() + 60.0 < steps[0].left(), "{cards:#?}");
+    assert!(steps.windows(2).all(|pair| pair[0].bottom() + 50.0 < pair[1].top()), "one under another: {cards:#?}");
+    // The vehicle is level with the middle one of the three it feeds, and the planner with
+    // the manager, which is all that it feeds: a card that nothing feeds is level with what it feeds.
+    let level = |one: &str, other: &str| (cards[one].top() - cards[other].top()).abs() < 1.0;
+    assert!(level("body", "follower") && level("planner", "manager"), "{cards:#?}");
+    assert!(cards["planner"].bottom() + 30.0 < cards["body"].top(), "{cards:#?}");
+    Ok(())
+}
+
+#[test]
 fn a_chart_times_a_rate_by_when_the_samples_were_sent() -> triq::Result {
     // 29 samples between two readings half a second apart. Their send times say sixty a
     // second; the time between the readings would say 58. `triq::Rates` goes by the first,

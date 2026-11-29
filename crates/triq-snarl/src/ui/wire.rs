@@ -1844,6 +1844,53 @@ mod tests {
     }
 
     #[test]
+    fn a_wire_that_goes_back_goes_round_all_that_lies_between_its_two_cards() {
+        // A card down on the right and a card up on the left, and between the two a third
+        // that leaves no room to go across over it or under it.
+        let (source, target) = (
+            Rect::from_min_max(pos2(946.0, 600.0), pos2(1457.0, 700.0)),
+            Rect::from_min_max(pos2(50.0, 100.0), pos2(766.0, 200.0)),
+        );
+        let other = Rect::from_min_max(pos2(300.0, 210.0), pos2(1300.0, 590.0));
+        let (from, to) = (pos2(1457.0, 640.0), pos2(50.0, 150.0));
+        let cards = [source, other, target];
+        // It goes round all three: over them, which is nearer its ends than under.
+        let way = round(from, to, source, target, &cards, &[], CLEAR).expect("it goes back");
+        assert_eq!(
+            (way.right, way.lane, way.left),
+            (1457.0 + CLEAR, 100.0 - CLEAR, 50.0 - CLEAR)
+        );
+        assert!(!cards.into_iter().any(|card| behind(&way, from, to, card)));
+    }
+
+    #[test]
+    fn no_wire_is_taken_along_a_curve_that_is_level() {
+        // A wire that goes forward with its two ends at one height, or nearly, is drawn as
+        // a curve that is a level line: it is a stretch as those of a wire taken round are.
+        let (from, to) = (pos2(0.0, 520.0), pos2(1500.0, 530.0));
+        let stretch = level(from, to, CLEAR).expect("it is level");
+        assert_eq!(stretch, (pos2(0.0, 525.0), pos2(1500.0, 525.0)));
+        // One whose ends are further apart in height than wires keep from each other is not,
+        // nor is a wire that goes back.
+        assert_eq!(level(from, pos2(1500.0, 520.0 + CLEAR), CLEAR), None);
+        assert_eq!(level(to, from, CLEAR), None);
+
+        // A wire that goes back between two cards would go across half way, where the level
+        // one is: told of that one, it keeps the room of a wire from it.
+        let (source, target) = (
+            Rect::from_min_max(pos2(946.0, 258.0), pos2(1457.0, 388.0)),
+            Rect::from_min_max(pos2(50.0, 668.0), pos2(766.0, 838.0)),
+        );
+        let (out, into) = (pos2(1457.0, 320.0), pos2(50.0, 771.0));
+        let cards = [source, target];
+        let alone = round(out, into, source, target, &cards, &[], CLEAR).expect("it goes back");
+        assert_eq!(alone.lane, 528.0);
+        let beside =
+            round(out, into, source, target, &cards, &[stretch], CLEAR).expect("it goes back");
+        assert!((beside.lane - 525.0).abs() >= CLEAR, "{beside:?}");
+    }
+
+    #[test]
     fn a_wire_that_would_pass_behind_a_card_on_its_way_forward_is_taken_past_it() {
         // Two cards side by side with a third between them, right where the wire would go.
         let (source, target) = (
