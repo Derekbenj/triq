@@ -1,6 +1,9 @@
 //! What the terminal draws in squares, as the page's arcade letters are made of squares: a
-//! letter of the terminal holds two of them, one over the other.
+//! letter of the terminal holds two of them, one over the other, or eight finer ones where
+//! the terminal can draw those.
 use ratatui::style::Color;
+use std::collections::BTreeSet;
+use triq_serve::term::font;
 use triq_serve::term::look::{DARK, LIGHT, mixed};
 use triq_serve::term::squares::{self, Squares};
 
@@ -129,4 +132,125 @@ fn a_heading_is_written_in_what_stands_out_from_the_page_it_is_on() {
     }
     // The same of what a line is typed after, which is letters in a colour.
     assert!(bright(LIGHT.prompt) < 0.5 * bright(LIGHT.well));
+}
+
+#[test]
+fn the_pages_letters_are_read_out_of_its_font_square_by_square() {
+    let rows = |letter: char, scale: usize| -> Vec<String> {
+        let filled = font::squares(letter, scale).expect("a letter of the font");
+        let row = |y: usize| (0..8 * scale).map(|x| if filled.contains(&(x, y)) { '#' } else { '.' }).collect();
+        (0..8 * scale).map(row).collect()
+    };
+    // The page's R: seven squares high in a room of eight by eight, its stems two squares wide.
+    let once = rows('R', 1);
+    assert_eq!(once, ["######..", "##...##.", "##...##.", "##..###.", "#####...", "##.###..", "##..###.", "........"]);
+    // Twice as large, each of its squares is four.
+    let twice = rows('R', 2);
+    let same = |x: usize, y: usize| twice[y].as_bytes()[x] == once[y / 2].as_bytes()[x / 2];
+    assert!((0..16).all(|y| (0..16).all(|x| same(x, y))), "{twice:#?}");
+    // A space is a letter with nothing in it. What the font has no shape for is none.
+    assert_eq!(font::squares(' ', 1), Some(Vec::new()));
+    assert_eq!(font::squares('\u{4e2d}', 1), None);
+}
+
+#[test]
+fn every_pattern_of_eight_squares_has_a_letter_of_its_own() {
+    // Bit `2 * row + column` is set where a square is. Those that were letters before the
+    // octants were: none and all, the halves and the quarters.
+    let known = [(0, ' '), (255, '█'), (0b0000_1111, '▀'), (0b1111_0000, '▄'), (0b0101_0101, '▌'), (0b1010_1010, '▐')];
+    for (pattern, letter) in known {
+        assert_eq!(squares::octant(pattern), letter, "{pattern:#010b}");
+    }
+    assert_eq!([squares::octant(0b0000_0101), squares::octant(0b1010_0000)], ['▘', '▗']);
+    // The octants themselves are in the order of their patterns, without those: the first is
+    // the left square of the second row, and the last all but the upper left.
+    assert_eq!([squares::octant(0b0000_0100), squares::octant(0b1111_1110)], ['\u{1CD00}', '\u{1CDE5}']);
+    let all: BTreeSet<char> = (0..=255).map(squares::octant).collect();
+    assert_eq!(all.len(), 256);
+}
+
+#[test]
+fn a_letter_holds_eight_finer_squares_two_across_and_four_down() {
+    let green = Color::Rgb(0, 0, 150);
+    let mut squares = Squares::fine(10, 5);
+    let mut fill = |from: usize, colours: [[Option<Color>; 2]; 4]| {
+        for (y, row) in colours.into_iter().enumerate() {
+            for (x, colour) in row.into_iter().enumerate() {
+                colour.into_iter().for_each(|colour| squares.set(from + x, y, colour));
+            }
+        }
+    };
+    let (r, b, g) = (Some(RED), Some(BLUE), Some(green));
+    // Its upper left square alone; and its left half.
+    fill(0, [[r, None], [None, None], [None, None], [None, None]]);
+    fill(2, [[r, None]; 4]);
+    // Two colours and no ground: the one with the most squares, or the first of two with as
+    // many, is the letter's colour, and the other its ground's.
+    fill(4, [[r, r], [r, r], [b, b], [b, b]]);
+    // A letter of the terminal has two colours. Three and no ground: the two with the most
+    // squares stay, and the third is drawn as the one of them it is nearer to.
+    fill(6, [[r, r], [r, r], [b, b], [b, g]]);
+    // Three with the ground among them: the outline is kept before the shading. Every square
+    // that has a colour is drawn, in the colour that has the most of them.
+    fill(8, [[r, r], [r, b], [b, None], [None, None]]);
+    assert_eq!(
+        cells(&squares, 0),
+        [
+            ("\u{1CEA8}".to_owned(), Some(RED), None),
+            ("▌".to_owned(), Some(RED), None),
+            ("▀".to_owned(), Some(RED), Some(BLUE)),
+            ("▀".to_owned(), Some(RED), Some(BLUE)),
+            (squares::octant(0b0001_1111).to_string(), Some(RED), None),
+        ]
+    );
+    // Five squares high is two lines, the second with squares only at its top.
+    assert_eq!((squares.lines().len(), squares.letters_wide()), (2, 5));
+    squares.set(0, 4, BLUE);
+    assert_eq!(cells(&squares, 1)[0], ("\u{1CEA8}".to_owned(), Some(BLUE), None));
+    // A picture of the larger squares is as many letters wide as it has squares.
+    assert_eq!(Squares::new(10, 5).letters_wide(), 10);
+}
+
+#[test]
+fn a_fine_heading_is_the_pages_own_letters_two_lines_high() {
+    let heading = squares::fine_letters("running", RED).expect("letters of the font");
+    // Each letter has a room of eight squares by eight: four letters of the terminal by two.
+    assert_eq!((heading.lines().len(), heading.letters_wide()), (2, 28));
+    // The R begins at the upper left, and all of it is in the heading's one colour: with
+    // squares this fine a side behind the letters would be a third colour in a letter's room.
+    let all: BTreeSet<String> = (0..16)
+        .flat_map(|y| (0..56).map(move |x| (x, y)))
+        .filter_map(|(x, y)| heading.at(x, y))
+        .map(|colour| format!("{colour:?}"))
+        .collect();
+    assert_eq!((heading.at(0, 0), all.len()), (Some(RED), 1));
+    assert_eq!(heading.at(6, 0), None, "the R is six squares wide at its top");
+    // Small letters are drawn as capitals, as on the page; a letter the font has no shape for makes it none.
+    assert_eq!(squares::fine_letters("RUNNING", RED), Some(heading));
+    assert_eq!(squares::fine_letters("\u{4e2d}", RED), None);
+}
+
+#[test]
+fn triqs_name_drawn_fine_is_the_pages_letters_each_over_the_edge_of_the_one_before() {
+    let (wide, high) = squares::FINE_NAME;
+    let mut name = Squares::fine(wide, high);
+    squares::fine_name(&mut name, &DARK, (0, 0));
+    let all: Vec<Color> =
+        (0..high).flat_map(|y| (0..wide).map(move |x| (x, y))).filter_map(|(x, y)| name.at(x, y)).collect();
+    // Of each letter its face, its side behind it, and behind that the deep of its colour.
+    for letter in [DARK.pink, DARK.yellow, DARK.cyan, DARK.green] {
+        assert!(letter.iter().all(|colour| all.contains(colour)), "{letter:?}");
+    }
+    // Five lines, as wide as the name in the larger squares is.
+    assert_eq!((name.lines().len(), name.letters_wide()), (5, 27));
+    // The T stands at the top, a square of the font in. The R stands two squares lower, and
+    // begins under the end of the T's bar: each letter is over the edge of the one before it.
+    assert_eq!(
+        (name.at(2, 0), name.at(12, 0), name.at(12, 2)),
+        (Some(DARK.pink[0]), Some(DARK.pink[0]), Some(DARK.yellow[0]))
+    );
+    // The T's side is a square down and to the right of its face, where the R is not over it.
+    assert_eq!((name.at(14, 1), name.at(14, 2)), (Some(DARK.pink[1]), Some(DARK.yellow[0])));
+    let last = high - 1;
+    assert!((0..wide).any(|x| name.at(x, last).is_some()), "it is no higher than it is said to be");
 }
