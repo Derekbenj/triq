@@ -2,6 +2,11 @@
 
 ## Not yet released
 
+- **Lines pasted in `triq serve --term` can be changed before they are run.** Several lines
+  pasted at once on its command line were shown as they were, to be run or forgotten, while
+  the page had a box for them that is typed in. The terminal has that box now: the arrows
+  move in it, a letter goes where the cursor is, `Ctrl-N` adds a line and `Ctrl-K` takes one
+  out, and `Enter` runs what the box holds then.
 - **A wire that is clicked stands out from one end to the other.** Among many wires, one
   was followed by eye alone. A click on a wire in the workbench's graph draws it wider, on a
   glow of its own colour and over the other wires, with a ring around the pin at each of its

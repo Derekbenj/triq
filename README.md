@@ -681,8 +681,12 @@ has the keys until Esc.
 On the command line everything typed is the line: `Enter` runs it, `Tab` takes what is offered,
 the arrows bring back what was typed before, `Shift-Tab` shows the cheat sheet in the place of
 the answers, where the arrows choose a line to try and `Enter` types it, and `Ctrl-L`, or
-`clear`, takes the answers away. Several lines pasted at once are asked about, as they were pasted, and run one after
-another. `Ctrl-C` ends it alone at any time, and what runs is left running.
+`clear`, takes the answers away. Several lines pasted at once are put in a box under the line,
+as on the page, where they can be changed before they are run: the arrows move in it, a letter
+goes where the cursor is, `Backspace` and `Delete` take one away, `Ctrl-N` adds a line under the
+cursor's, `Ctrl-K` takes that line out and `Ctrl-U` empties it. `Enter` runs what the box holds
+then, one after another, the first that fails being the last, and `Esc` forgets them.
+`Ctrl-C` ends it alone at any time, and what runs is left running.
 
 It has no mouse. And a list has each node's ports under it, where the page shows them at a
 click.
