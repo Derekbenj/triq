@@ -121,6 +121,17 @@ fn a_kind_that_makes_a_group_says_so_on_its_button() -> triq::Result {
         })
     };
     assert!(outlined(&harness, &group) && !outlined(&harness, &node));
+    // What a runtime offers to make and what it has are apart, each under a line that says
+    // which it is: the kinds that make a node, the kinds that make a group, and its nodes.
+    let top = |harness: &Bench<'_>, label: &str| {
+        let found = harness.query_all_by_label(label).map(|found| found.rect().top());
+        found.fold(f32::MAX, f32::min)
+    };
+    let down = ["MAKE A NODE", node.as_str(), "MAKE A GROUP OF NODES", group.as_str(), "ITS NODES", "imu", "smoother"]
+        .map(|label| top(&harness, label));
+    assert!(down.iter().all(|top| *top < f32::MAX) && down.is_sorted(), "{down:?}");
+    // A button for a group says how many nodes it makes.
+    assert!(shows(&harness, "2 nodes"));
     picture(&mut harness, "runtimes.png");
     // It makes what its kind makes, as before: the form to create one opens.
     harness.get_by_label(&group).click();
