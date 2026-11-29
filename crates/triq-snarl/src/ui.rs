@@ -29,7 +29,7 @@ mod wire;
 use self::{
     pin::AnyPin,
     state::{NewWires, NodeState, RowHeights, SnarlState},
-    wire::{draw_wire, hit_wire, pick_wire_style, round},
+    wire::{draw_wire, hit_wire, pick_wire_style, round, stretches},
 };
 
 pub use self::{
@@ -1118,9 +1118,42 @@ where
     let mut hovered_wire_disconnect = false;
     let mut wire_shapes = Vec::new();
 
-    // triq: how far a wire that is taken round its nodes keeps from them.
-    let clearance = style.get_pin_size(ui.style()) * 1.5;
-    let all_cards: Vec<Rect> = cards.values().copied().collect();
+    // triq: the ways of the wires that go back, each round the nodes it is between and clear
+    // of the wires that have their ways already. They are found in the same order every time,
+    // so that a wire keeps its way from one frame to the next.
+    let mut ways = HashMap::new();
+    if style.get_wires_go_round() {
+        let clearance = style.get_pin_size(ui.style()) * 1.5;
+        let all_cards: Vec<Rect> = cards.values().copied().collect();
+        let mut wires: Vec<_> = snarl.wires.iter().collect();
+        wires.sort_by_key(|wire| {
+            (
+                wire.out_pin.node.0,
+                wire.out_pin.output,
+                wire.in_pin.node.0,
+                wire.in_pin.input,
+            )
+        });
+        let mut taken = Vec::new();
+        for wire in wires {
+            let (Some(from_r), Some(to_r)) =
+                (output_info.get(&wire.out_pin), input_info.get(&wire.in_pin))
+            else {
+                continue;
+            };
+            let (Some(source), Some(target)) =
+                (cards.get(&wire.out_pin.node), cards.get(&wire.in_pin.node))
+            else {
+                continue;
+            };
+            if let Some(way) = round(
+                from_r.pos, to_r.pos, *source, *target, &all_cards, &taken, clearance,
+            ) {
+                taken.extend(stretches(from_r.pos, to_r.pos, &way));
+                ways.insert((wire.out_pin, wire.in_pin), way);
+            }
+        }
+    }
 
     // Draw and interact with wires
     for wire in snarl.wires.iter() {
@@ -1131,12 +1164,7 @@ where
             continue;
         };
         // triq: a wire that goes back is taken round the nodes it is between.
-        let around = match (cards.get(&wire.out_pin.node), cards.get(&wire.in_pin.node)) {
-            (Some(source), Some(target)) if style.get_wires_go_round() => round(
-                from_r.pos, to_r.pos, *source, *target, &all_cards, clearance,
-            ),
-            _ => None,
-        };
+        let around = ways.get(&(wire.out_pin, wire.in_pin)).copied();
 
         if !snarl_state.has_new_wires() && snarl_resp.contains_pointer() && hovered_wire.is_none() {
             // Try to find hovered wire

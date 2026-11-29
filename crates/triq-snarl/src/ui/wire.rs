@@ -1235,27 +1235,69 @@ pub struct Around {
     pub corner: f32,
 }
 
+/// triq: the five stretches of a wire that is taken a way round, from its output to its input.
+pub fn stretches(from: Pos2, to: Pos2, way: &Around) -> [(Pos2, Pos2); 5] {
+    let corners = [
+        from,
+        pos2(way.right, from.y),
+        pos2(way.right, way.lane),
+        pos2(way.left, way.lane),
+        pos2(way.left, to.y),
+        to,
+    ];
+    std::array::from_fn(|stretch| (corners[stretch], corners[stretch + 1]))
+}
+
+/// triq: whether two stretches would be drawn as one line: both level or both upright,
+/// nearer to each other than `apart`, and beside each other for some of their length. Two
+/// that cross are not, nor are two in one line of which one ends before the other begins.
+#[allow(clippy::float_cmp)] // A stretch is level when both its ends were given one height.
+fn shares(one: (Pos2, Pos2), other: (Pos2, Pos2), apart: f32) -> bool {
+    let level = |(start, end): (Pos2, Pos2)| start.y == end.y;
+    let beside = |one: (f32, f32), other: (f32, f32)| {
+        one.0.min(one.1) < other.0.max(other.1) && other.0.min(other.1) < one.0.max(one.1)
+    };
+    match (level(one), level(other)) {
+        (true, true) => {
+            (one.0.y - other.0.y).abs() < apart
+                && beside((one.0.x, one.1.x), (other.0.x, other.1.x))
+        }
+        (false, false) => {
+            (one.0.x - other.0.x).abs() < apart
+                && beside((one.0.y, one.1.y), (other.0.y, other.1.y))
+        }
+        _ => false,
+    }
+}
+
 /// triq: the way round for the wire from `from`, on the right edge of the node at `source`,
 /// to `to`, on the left edge of the node at `target`; or none for a wire that does not go
 /// back: one whose input is to the right of its output, with room to turn. `cards` is every
-/// node there is, and `clearance` how far the wire keeps from the two.
+/// node there is, `taken` the stretches of the wires that have their ways already, and
+/// `clearance` how far the wire keeps from the two nodes and from those wires.
 ///
 /// With one node above the other it goes across between them: half way, or as near to that
 /// as no other node lies under it. With the two side by side, or for a wire from a node to
 /// itself, there is nothing between to go across in, and it goes round both: over them or
-/// under them, whichever is nearer its ends.
+/// under them, whichever is nearer its ends. No stretch of it is where a stretch of another
+/// wire is: it goes across beside the others, and up and down beyond them.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
 pub fn round(
     from: Pos2,
     to: Pos2,
     source: Rect,
     target: Rect,
     cards: &[Rect],
+    taken: &[(Pos2, Pos2)],
     clearance: f32,
 ) -> Option<Around> {
     if to.x - from.x >= 2.0 * clearance {
         return None;
     }
-    let corner = clearance * 0.6;
     let between = if source.bottom() <= target.top() {
         Some((source.bottom(), target.top()))
     } else if target.bottom() <= source.top() {
@@ -1263,20 +1305,35 @@ pub fn round(
     } else {
         None
     };
-    let Some((upper, lower)) = between else {
-        let over = source.top().min(target.top()) - clearance;
-        let under = source.bottom().max(target.bottom()) + clearance;
-        let far = |lane: f32| (from.y - lane).abs() + (to.y - lane).abs();
-        return Some(Around {
-            right: source.right().max(target.right()) + clearance,
-            left: source.left().min(target.left()) - clearance,
-            lane: if far(over) <= far(under) { over } else { under },
-            corner,
-        });
+    // How far right and left it goes at the least, and how high it may go across: the places
+    // nearest to where it would go alone first.
+    let (right, left, lanes): (f32, f32, Vec<f32>) = match between {
+        Some((upper, lower)) => {
+            let middle = f32::midpoint(upper, lower);
+            let steps = ((lower - upper) / clearance) as usize;
+            let aside = (1..=steps).flat_map(|step| [-(step as f32), step as f32]);
+            let beside = aside
+                .map(|step| step.mul_add(clearance, middle))
+                .filter(|lane| upper < *lane && *lane < lower);
+            (
+                from.x + clearance,
+                to.x - clearance,
+                std::iter::once(middle).chain(beside).collect(),
+            )
+        }
+        None => {
+            let over = source.top().min(target.top()) - clearance;
+            let under = source.bottom().max(target.bottom()) + clearance;
+            let far = |lane: &f32| (from.y - lane).abs() + (to.y - lane).abs();
+            let outwards = (0..32).map(|step| step as f32 * clearance);
+            let mut lanes: Vec<f32> = outwards.flat_map(|out| [over - out, under + out]).collect();
+            lanes.sort_by(|one, other| far(one).total_cmp(&far(other)));
+            let right = source.right().max(target.right()) + clearance;
+            (right, source.left().min(target.left()) - clearance, lanes)
+        }
     };
-    let (right, left) = (from.x + clearance, to.x - clearance);
-    let middle = f32::midpoint(upper, lower);
-    // Whether a node lies under a stretch across that is so high, or nearly.
+    // Whether a node lies under a stretch across that is so high, or nearly; and whether a
+    // stretch is where one of another wire is.
     let in_the_way = |lane: f32| {
         let under = |card: &Rect| card.left() < right && left < card.right();
         let near = |card: &Rect| {
@@ -1284,23 +1341,28 @@ pub fn round(
         };
         cards.iter().any(|card| under(card) && near(card))
     };
-    // Just over and just under every node, of what is between the two: nearest to half way first.
-    let beside = cards
+    let is_taken =
+        |stretch: (Pos2, Pos2)| taken.iter().any(|other| shares(stretch, *other, clearance));
+    let free = |lane: &f32| !is_taken((pos2(right, *lane), pos2(left, *lane)));
+    let clear = lanes
         .iter()
-        .flat_map(|card| [card.top() - clearance, card.bottom() + clearance]);
-    let mut lanes: Vec<f32> = beside
-        .filter(|lane| upper < *lane && *lane < lower)
-        .collect();
-    lanes.sort_by(|one, other| (one - middle).abs().total_cmp(&(other - middle).abs()));
-    let lane = std::iter::once(middle)
-        .chain(lanes)
-        .find(|lane| !in_the_way(*lane))
-        .unwrap_or(middle);
+        .copied()
+        .find(|lane| free(lane) && !in_the_way(*lane));
+    let lane = clear
+        .or_else(|| lanes.iter().copied().find(free))
+        .or(lanes.first().copied())?;
+    // Up and down it goes beyond the wires that go up and down there already.
+    let beyond = |x: f32, outwards: f32, end: f32| {
+        let mut places = (0..32).map(|step| (outwards * step as f32).mul_add(clearance, x));
+        places
+            .find(|x| !is_taken((pos2(*x, end), pos2(*x, lane))))
+            .unwrap_or(x)
+    };
     Some(Around {
-        right,
-        left,
+        right: beyond(right, 1.0, from.y),
+        left: beyond(left, -1.0, to.y),
         lane,
-        corner,
+        corner: clearance * 0.6,
     })
 }
 
@@ -1522,7 +1584,8 @@ mod tests {
             Rect::from_min_max(pos2(50.0, 668.0), pos2(766.0, 838.0)),
         );
         let (from, to) = (pos2(1457.0, 320.0), pos2(50.0, 771.0));
-        let way = round(from, to, source, target, &[source, target], &[], CLEAR).expect("it goes back");
+        let way =
+            round(from, to, source, target, &[source, target], &[], CLEAR).expect("it goes back");
         // Out to the right of the one, across half way between them, and in from the left of the other.
         assert_eq!(
             (way.right, way.lane, way.left),
@@ -1533,8 +1596,16 @@ mod tests {
         // Another card lies half way between them: the wire is taken across where none lies,
         // as near to half way as that is, in steps of the room a wire keeps.
         let other = Rect::from_min_max(pos2(300.0, 500.0), pos2(600.0, 560.0));
-        let way =
-            round(from, to, source, target, &[source, other, target], &[], CLEAR).expect("it goes back");
+        let way = round(
+            from,
+            to,
+            source,
+            target,
+            &[source, other, target],
+            &[],
+            CLEAR,
+        )
+        .expect("it goes back");
         assert_eq!(way.lane, 528.0 - 3.0 * CLEAR);
         assert!(
             ![source, other, target]
@@ -1544,7 +1615,16 @@ mod tests {
         // A card that is not under the stretch across is not in its way.
         let aside = Rect::from_min_max(pos2(1600.0, 500.0), pos2(1800.0, 560.0));
         assert_eq!(
-            round(from, to, source, target, &[source, aside, target], &[], CLEAR).map(|way| way.lane),
+            round(
+                from,
+                to,
+                source,
+                target,
+                &[source, aside, target],
+                &[],
+                CLEAR
+            )
+            .map(|way| way.lane),
             Some(528.0)
         );
 
@@ -1558,7 +1638,8 @@ mod tests {
         );
         let (from, to) = (pos2(1457.0, 730.0), pos2(946.0, 320.0));
         let source = Rect::from_min_max(pos2(1000.0, 668.0), pos2(1457.0, 838.0));
-        let way = round(from, to, source, target, &[source, target], &[], CLEAR).expect("it goes back");
+        let way =
+            round(from, to, source, target, &[source, target], &[], CLEAR).expect("it goes back");
         assert_eq!(way.lane, 528.0);
         assert!(!behind(&way, from, to, source) && !behind(&way, from, to, target));
     }
@@ -1573,7 +1654,8 @@ mod tests {
             Rect::from_min_max(pos2(100.0, 120.0), pos2(300.0, 260.0)),
         );
         let (from, to) = (pos2(600.0, 150.0), pos2(100.0, 200.0));
-        let way = round(from, to, source, target, &[source, target], &[], CLEAR).expect("it goes back");
+        let way =
+            round(from, to, source, target, &[source, target], &[], CLEAR).expect("it goes back");
         assert_eq!(
             (way.right, way.lane, way.left),
             (600.0 + CLEAR, 100.0 - CLEAR, 100.0 - CLEAR)
@@ -1581,7 +1663,8 @@ mod tests {
         assert!(!behind(&way, from, to, source) && !behind(&way, from, to, target));
         // With its ends low on the cards it goes under them.
         let (from, to) = (pos2(600.0, 280.0), pos2(100.0, 250.0));
-        let way = round(from, to, source, target, &[source, target], &[], CLEAR).expect("it goes back");
+        let way =
+            round(from, to, source, target, &[source, target], &[], CLEAR).expect("it goes back");
         assert_eq!(way.lane, 300.0 + CLEAR);
 
         // A wire from a card to the same card goes round it.
@@ -1603,6 +1686,7 @@ mod tests {
                 card,
                 target,
                 &[],
+                &[],
                 CLEAR
             ),
             None
@@ -1614,6 +1698,7 @@ mod tests {
                 card,
                 target,
                 &[],
+                &[],
                 CLEAR
             )
             .is_some()
@@ -1624,15 +1709,19 @@ mod tests {
     fn two_wires_that_are_taken_round_share_no_stretch() {
         // Whether two ways would be drawn as one line somewhere.
         let shared = |one: &[(Pos2, Pos2); 5], other: &[(Pos2, Pos2); 5]| {
-            one.iter().any(|stretch| other.iter().any(|taken| shares(*stretch, *taken, CLEAR)))
+            one.iter()
+                .any(|stretch| other.iter().any(|taken| shares(*stretch, *taken, CLEAR)))
         };
         // A loop of two cards, one above the other: a wire from the upper to the lower, and
         // one from the lower back to the upper. Both go back, and both across between the two.
         let (upper, lower) = (
             Rect::from_min_max(pos2(946.0, 258.0), pos2(1457.0, 388.0)),
-            Rect::from_min_max(pos2(50.0, 668.0), pos2(766.0, 838.0)),
+            Rect::from_min_max(pos2(50.0, 668.0), pos2(1200.0, 838.0)),
         );
-        let (down, up) = ((pos2(1457.0, 320.0), pos2(50.0, 771.0)), (pos2(766.0, 730.0), pos2(946.0, 361.0)));
+        let (down, up) = (
+            (pos2(1457.0, 320.0), pos2(50.0, 771.0)),
+            (pos2(1200.0, 730.0), pos2(946.0, 361.0)),
+        );
         let cards = [upper, lower];
         let first = round(down.0, down.1, upper, lower, &cards, &[], CLEAR).expect("it goes back");
         let taken = stretches(down.0, down.1, &first);
@@ -1647,17 +1736,28 @@ mod tests {
 
         // Two wires from one card to another: they leave it one beyond the other, cross over
         // one beside the other, and come to the other card one beyond the other.
-        let (one, two) = ((pos2(1457.0, 300.0), pos2(50.0, 720.0)), (pos2(1457.0, 340.0), pos2(50.0, 771.0)));
+        let (one, two) = (
+            (pos2(1457.0, 300.0), pos2(50.0, 720.0)),
+            (pos2(1457.0, 340.0), pos2(50.0, 771.0)),
+        );
         let first = round(one.0, one.1, upper, lower, &cards, &[], CLEAR).expect("it goes back");
         let taken = stretches(one.0, one.1, &first);
-        let second = round(two.0, two.1, upper, lower, &cards, &taken, CLEAR).expect("it goes back");
-        assert_eq!((second.right, second.left), (first.right + CLEAR, first.left - CLEAR));
+        let second =
+            round(two.0, two.1, upper, lower, &cards, &taken, CLEAR).expect("it goes back");
+        assert_eq!(
+            (second.right, second.left),
+            (first.right + CLEAR, first.left - CLEAR)
+        );
         assert!(second.lane != first.lane && !shared(&taken, &stretches(two.0, two.1, &second)));
 
         // Stretches that cross are not shared, nor are two in one line that are not beside each other.
         let level = (pos2(0.0, 10.0), pos2(100.0, 10.0));
         assert!(!shares(level, (pos2(50.0, 0.0), pos2(50.0, 20.0)), CLEAR));
-        assert!(!shares(level, (pos2(150.0, 10.0), pos2(300.0, 10.0)), CLEAR));
+        assert!(!shares(
+            level,
+            (pos2(150.0, 10.0), pos2(300.0, 10.0)),
+            CLEAR
+        ));
         assert!(shares(level, (pos2(300.0, 12.0), pos2(50.0, 12.0)), CLEAR));
     }
 
