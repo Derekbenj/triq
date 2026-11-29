@@ -110,6 +110,8 @@ pub struct Term {
     page: Page,
     /// Dark, light, or auto for as the terminal says it is.
     theme: String,
+    /// Whether the name and the headings are drawn of the finer squares, which are octants.
+    fine: bool,
     cursor: Option<Cursor>,
     /// Whether the programs were last drawn in two columns: the arrows go by that. And whether
     /// the window was tall enough for the headings in squares.
@@ -163,6 +165,8 @@ impl Term {
     pub fn new(site: Site) -> Self {
         let theme = std::fs::read_to_string(site.choice.with_file_name("theme")).unwrap_or_default();
         let theme = if matches!(theme.trim(), "light" | "auto") { theme.trim().to_owned() } else { "dark".to_owned() };
+        let letters = std::fs::read_to_string(site.choice.with_file_name("letters")).unwrap_or_default();
+        let fine = look::fine(&letters, &std::env::var("TERM_PROGRAM").unwrap_or_default());
         Self {
             site,
             found: Vec::new(),
@@ -177,6 +181,7 @@ impl Term {
             takes: HashMap::new(),
             page: Page::Programs,
             theme,
+            fine,
             cursor: None,
             wide: Cell::new(true),
             tall: Cell::new(true),
@@ -550,7 +555,8 @@ impl Term {
     }
 
     /// The settings: the folders that are registered, one of them selected; `r` types a folder
-    /// to register, `u` takes the selected one out, and `k` types where the records are kept.
+    /// to register, `u` takes the selected one out, `k` types where the records are kept, and
+    /// `l` chooses which squares the name and the headings are drawn of.
     fn settings_key(&mut self, selected: usize, code: KeyCode, ctrl: bool) {
         let typing = self.typing.clone();
         match (typing, code) {
@@ -580,6 +586,12 @@ impl Term {
             }
             (None, KeyCode::Char('r')) => (self.typing, self.field) = (Some(Typing::Folder), String::new()),
             (None, KeyCode::Char('k')) => (self.typing, self.field) = (Some(Typing::Records), String::new()),
+            (None, KeyCode::Char('l')) => {
+                self.fine = !self.fine;
+                // Remembered for the next time, beside how it is shown.
+                let chosen = if self.fine { "fine" } else { "squares" };
+                _ = std::fs::write(self.site.choice.with_file_name("letters"), chosen);
+            }
             (None, KeyCode::Char('u')) => {
                 if let Some(folder) = self.folders.folders.get(selected).cloned() {
                     self.register("unregister", &folder);

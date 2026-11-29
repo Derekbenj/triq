@@ -19,8 +19,9 @@ const SMALLEST: (u16, u16) = (64, 18);
 const WIDE: u16 = 100;
 /// From this many lines down the headings are in squares, as the name is.
 const TALL: u16 = 32;
-/// How many lines the top has: triq's name is as high.
-const TOP: u16 = 4;
+/// How many lines the top has: triq's name is as high. Of the finer squares the name is the
+/// page's own letters, with what is behind them, and takes two lines more.
+const TOP: (u16, u16) = (4, 6);
 /// From this many letters across, the page's buttons are at the top, each with its key before
 /// its word. In a narrower window the foot says those keys.
 const BUTTONS: u16 = 110;
@@ -118,9 +119,10 @@ impl Term {
         self.wide.set(area.width >= WIDE);
         self.tall.set(area.height >= TALL);
         let part = |y: u16, height: u16| Rect { x: area.x, y: area.y + y, width: area.width, height };
-        self.top(frame, &look, part(0, TOP));
-        self.counts(frame, &look, part(TOP, 1));
-        let tabs = TOP + 1;
+        let top = if self.fine { TOP.1 } else { TOP.0 };
+        self.top(frame, &look, part(0, top));
+        self.counts(frame, &look, part(top, 1));
+        let tabs = top + 1;
         self.tabs(frame, &look, part(tabs, 2));
         let foot = self.foot(&look, area.width);
         let under = foot.len() as u16;
@@ -144,9 +146,23 @@ impl Term {
     fn top(&self, frame: &mut Frame, look: &Look, area: Rect) {
         let ground = Style::new().bg(look.top);
         frame.render_widget(Block::new().style(ground), area);
-        let mut squares = Squares::new(area.width as usize, area.height as usize * 2);
+        // The graph is drawn of the larger squares, for a top of four lines.
+        let mut squares = Squares::new(area.width as usize, TOP.0 as usize * 2);
         squares::graph(&mut squares, look);
-        squares::name(&mut squares, look, (2, 1));
+        let name = match self.fine {
+            true => {
+                // The same graph, in the middle of a top that is higher, with the name over it.
+                let mut finer = Squares::fine(area.width as usize * 2, area.height as usize * 4);
+                finer.doubled(&squares, (0, usize::from(area.height.saturating_sub(TOP.0)) * 2));
+                squares::fine_name(&mut finer, look, (4, 2));
+                squares = finer;
+                squares::FINE_NAME.0.div_ceil(2)
+            }
+            false => {
+                squares::name(&mut squares, look, (2, 1));
+                squares::NAME.0
+            }
+        };
         frame.render_widget(Paragraph::new(squares.lines()), area);
         // What is put over the graph has the ground under it to itself.
         let mut put = |spans: Vec<Span<'static>>, x: u16, y: u16| {
@@ -159,12 +175,14 @@ impl Term {
             1 => "1 program is running".to_owned(),
             runs => format!("{runs} programs are running"),
         };
-        let beside = area.x + squares::NAME.0 as u16 + 5;
+        let beside = area.x + name as u16 + 5;
+        // The two lines beside the name are in the middle of the top.
+        let first = area.y + (area.height - 2) / 2;
         let over = "── ON THIS MACHINE";
         let headline = span(headline, look.of(look.text).add_modifier(Modifier::BOLD));
         let said = beside + headline.width() as u16;
-        put(vec![span(over, look.of(look.accent))], beside, area.y + 1);
-        put(vec![headline], beside, area.y + 2);
+        put(vec![span(over, look.of(look.accent))], beside, first);
+        put(vec![headline], beside, first + 1);
         // How it is shown, with the one that is chosen raised over a line of the accent; and
         // in a wide window the page's other buttons after it. Each has its key before its
         // word while the key presses it: not while what is typed is typed into something.
@@ -202,11 +220,11 @@ impl Term {
         let all = shown.iter().map(Span::width).sum::<usize>() as u16;
         let from = area.right().saturating_sub(all + 1);
         if from >= beside + over.chars().count() as u16 + 3 {
-            put(shown, from, area.y + 1);
+            put(shown, from, first);
         }
         // The line under the one that is chosen, where the sentence does not reach that far.
         if from >= said + 2 {
-            put(under, from, area.y + 2);
+            put(under, from, first + 1);
         }
     }
 
@@ -337,9 +355,11 @@ impl Term {
     }
 
     /// The heading of a section, as the page has it: over it a line that says what it is of,
-    /// and its words in squares of their colour. Where the window is not tall enough for that,
-    /// or not wide enough, the words are in letters, with what they are of after them. At its
-    /// right is what goes with it: what finds among what is under it, or its buttons.
+    /// and its words in squares of their colour: in the page's own letters, of the finer
+    /// squares, or in letters of the larger ones with their sides behind them. Where the
+    /// window is not tall enough for that, or not wide enough, the words are in letters of the
+    /// terminal, with what they are of after them. At its right is what goes with it: what
+    /// finds among what is under it, or its buttons.
     pub(super) fn heading(
         &self,
         look: &Look,
@@ -351,8 +371,11 @@ impl Term {
         let over = span(format!("── {over}"), look.of(look.accent));
         let beside: usize = right.iter().map(Span::width).sum();
         let [letters, sides] = look.heading(colours);
-        let squares = squares::letters(words, [letters, sides])
-            .filter(|squares| self.tall.get() && squares.wide() + beside + 2 <= width);
+        let squares = match self.fine {
+            true => squares::fine_letters(words, letters),
+            false => squares::letters(words, [letters, sides]),
+        };
+        let squares = squares.filter(|squares| self.tall.get() && squares.letters_wide() + beside + 2 <= width);
         let Some(squares) = squares else {
             // What they are of is left out, where there is not room for it.
             let words = span(format!("{}  ", words.to_uppercase()), look.of(letters).add_modifier(Modifier::BOLD));
@@ -740,7 +763,8 @@ impl Term {
         });
     }
 
-    /// The settings: where programs are looked for, and where what was started is kept.
+    /// The settings: where programs are looked for, where what was started is kept, and which
+    /// squares the name and the headings are drawn of.
     fn settings_window(&self, frame: &mut Frame, look: &Look, area: Rect, selected: usize) {
         let title = |words: &str| Line::from(span(words.to_owned(), look.of(look.accent).add_modifier(Modifier::BOLD)));
         let set_apart = look.of(look.text).bg(look.out_of(look.surface));
@@ -778,6 +802,16 @@ impl Term {
                 Line::from(span(format!(" {} ", self.kept), set_apart)),
                 field(Typing::Records, "k", "Keep them here: a folder, by its whole path"),
             ]);
+            lines.extend([Line::default(), title("WHAT THE NAME AND THE HEADINGS ARE DRAWN OF")]);
+            lines.extend(note("Of squares that every terminal draws, two to a letter; or of finer ones, eight to a letter, which make the page's own letters. The finer ones are octants, which not every terminal draws: where they come out as boxes or question marks, choose the squares.", look.dim));
+            let choice = |word: &str, chosen: bool| match chosen {
+                true => span(format!(" {word} "), look.of(look.text).bg(look.lifted).add_modifier(Modifier::BOLD)),
+                false => span(format!(" {word} "), look.of(look.dim).bg(look.out_of(look.surface))),
+            };
+            let other = if self.fine { "Squares" } else { "Fine" };
+            let chosen = [choice("Fine", self.fine), choice("Squares", !self.fine)];
+            lines
+                .push(Line::from(chosen.into_iter().chain(keys(look, &[("l", other.to_owned())])).collect::<Vec<_>>()));
             // What came of the last thing that was asked for here.
             if !self.noted.is_empty() {
                 lines.push(Line::default());

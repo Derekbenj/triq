@@ -131,6 +131,19 @@ pub fn system_light() -> bool {
     ground.is_some_and(|ground| ground == 7 || ground == 15)
 }
 
+/// Whether the name and the headings are drawn of the finer squares, eight to a letter of the
+/// terminal: as was chosen, `fine` or `squares`, and with nothing chosen as the terminal is
+/// known to draw. The finer squares are octants, which a terminal draws itself or not at all,
+/// and it cannot be asked which: one that does not shows a box in the place of each. Rex is
+/// known to draw them.
+pub fn fine(chosen: &str, terminal: &str) -> bool {
+    match chosen.trim() {
+        "fine" => true,
+        "squares" => false,
+        _ => terminal == "rex",
+    }
+}
+
 /// So much of a colour, and for the rest what is under it: a colour that is partly seen through.
 pub fn mixed(colour: Color, under: Color, part: f64) -> Color {
     let (Color::Rgb(r, g, b), Color::Rgb(under_r, under_g, under_b)) = (colour, under) else { return colour };
