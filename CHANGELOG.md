@@ -2,6 +2,22 @@
 
 ## Not yet released
 
+- **A wire that is clicked stands out from one end to the other.** Among many wires, one
+  was followed by eye alone. A click on a wire in the workbench's graph draws it wider, on a
+  glow of its own colour and over the other wires, with a ring around the pin at each of its
+  ends, until it is clicked again or a click beside the cards lets it go.
+- **`Tidy` counts the length of wires.** It put every card a column on from what feeds it,
+  so a lot was one long row: a wire that passed cards by was as long as their columns are
+  wide, and the wire that leads back in a loop as long as the row. It now weighs how much
+  wire there is to follow, a wire that is taken round cards counting for more than its
+  length, and puts a card under a card that feeds it wherever there is less to follow for
+  it. The steps of a stack that all hear one vehicle are one under another beside it. A
+  card that nothing feeds is level with what it feeds.
+- **A wire that is taken round cards keeps clear of more.** One that goes back between two
+  cards went behind a card that lay under every place between them: it goes round them all.
+  One that goes up beside a card wider than its own went behind that: it goes up beyond it.
+  And one could go across right along a wire that is a level curve: it keeps the room of a
+  wire from it.
 - **`Tidy` lays the graph out in columns, lot by lot.** Each card went a column to the right
   of whatever fed it and under whatever was there: columns did not line up, two cards that
   only talked to each other could be far apart with the wires of others across theirs, and

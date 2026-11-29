@@ -918,16 +918,27 @@ In `Runtimes`, `Graph` and `Details`:
   one of the wires of any loop does, it is drawn of level and upright stretches with rounded
   corners, which keep clear of the cards: out to the right of the card it leaves, across
   where no card lies under it, and into the card it comes to from the left. A wire that goes
-  back goes across between its two cards, or over or under both where they are side by side.
-  No two such wires share a stretch: each goes across beside the others, and up and down
-  beyond them. On its way up or down such a wire may still pass behind a card.
+  back goes across between its two cards, or over or under both where they are side by side
+  or a card lies under every place between them; and it goes up and down beyond a card
+  that is wider than its own. No two such wires share a stretch: each goes across beside the
+  others, and up and down beyond them. Nor does one go along a curve that is level. A wire
+  that goes forward past a card may still pass behind another on its way up or down.
 - `Tidy` lays the cards out afresh, by what feeds what. Cards that are wired together are a
   lot of their own, and the lots are one under another, the largest first, so that no wire of
-  one crosses another's. In a lot every card is a column to the right of what feeds it, the
-  cards of a column begin at one place across, and down a column each card is as near to
-  level with what it is wired to as the others leave room for: two cards that only talk to
-  each other are side by side with a level wire between them. Of the wires of a loop one
-  leads back, into the card that feeds the most. `Fit` brings every card into view.
+  one crosses another's. In a lot a card is a column to the right of what feeds it, or
+  under it as the next point tells, the cards of a column begin at one place across, and
+  down a column each card is as near to level with what it is wired to as the others leave
+  room for: two cards that only talk to each other are side by side with a level wire
+  between them. Of the wires of a loop one leads back, into the card that feeds the most.
+  `Fit` brings every card into view.
+- `Tidy` keeps wires short. With every card a column on from what feeds it, a wire that
+  passes cards by is as long as their columns are wide, and the wire that leads back in a
+  loop as long as the lot. So `Tidy` weighs how much wire there is to follow: the length of
+  every wire, and the turns of one that is taken round cards, which count as 300 points
+  more of length. A card is put under a card that feeds it, in the same column, wherever
+  there is less to follow for it. A vehicle whose state every step of its stack hears has
+  those steps one under another beside it, and not in a row that its wires run along; a
+  chain that nothing passes by stays a row.
 - The box over `Runtimes` finds runtimes: type part of a name, or a process as `Runtimes` writes
   it, and those that have every word in their name or in their process are listed alone. A
   word is a pattern, as `triq list --filter` takes one: `alpha|bravo` is either.
@@ -943,6 +954,10 @@ In `Runtimes`, `Graph` and `Details`:
   group of nodes asks only for a name, and says which nodes it creates.
 - Drag from an output pin to an input pin to connect them. Only pins of the same message type snap together.
 - Right-click a wire or a pin to disconnect it.
+- Click a wire to follow it. It is drawn wider, on a glow of its own colour and over the
+  other wires, and the pin at each of its ends has a ring around it, also while the pointer
+  is elsewhere. Click it again, or beside the cards, to let it go; a click on another wire
+  takes that one in its place.
 - Click a node to see where it runs (its runtime, the process, the thread or pool), its counters
   and its settings, and to disconnect single sources. `Details` opens for it if it was closed.
 - A node's settings are written in `Details` as JSON, to be edited there. `Apply changes` asks
