@@ -611,7 +611,7 @@ curl -H 'x-triq-token: ...' -d '{"line": "pause robot/filter"}' http://127.0.0.1
 | `src/feed.rs` | the runtimes of the machine as they are seen, how fast samples pass through their ports, and one asked to shut down, off the thread that answers |
 | `assets/app.js`, `logic.js` | the page: what it draws and sends, and what it works out, which `node --test` tries |
 | `src/logic.rs` | what the page works out, in Rust, for the terminal to work out the same: `logic.js` function by function |
-| `src/term.rs`, `term/draw.rs`, `term/line.rs`, `term/look.rs`, `term/squares.rs` | `--term`: what is selected and typed and what the keys do, how it is drawn, the command line, the page's colours, and what is drawn in squares: the name, the graph behind it, the headings |
+| `src/term.rs`, `term/draw.rs`, `term/line.rs`, `term/look.rs`, `term/squares.rs`, `term/font.rs` | `--term`: what is selected and typed and what the keys do, how it is drawn, the command line, the page's colours, what is drawn in squares (the name, the graph behind it, the headings), and the page's letters read out of its font |
 | `assets/hero.js`, `app.css` | the name at the top, which jiggles under the pointer, and how the page looks |
 | `assets/press-start-2p.ttf`, `.LICENSE` | the font of the name and the headings, and the licence it is under, the SIL Open Font License |
 
@@ -629,9 +629,29 @@ by the same code, and works out what to show as the page does: `src/logic.rs` is
 started, named, told its arguments, stopped and found again here as it is there, in the same
 words, and what one started the other finds: the programs depend on neither.
 
-It is drawn as near to the page as letters come, and as low as it can be: the top is four
-lines. triq's name is in squares, two to a letter's height, over the page's faint graph. A
-heading is in squares too where the window has 32 lines or more, and in letters in a lower one;
+It is drawn as near to the page as letters come. triq's name, over the page's faint graph,
+and the headings are drawn of squares, as the page's arcade letters are made of squares. There
+are two kinds of them, and which it is drawn of is chosen in `Settings`, with `l`, and
+remembered:
+
+| | `Fine` | `Squares` |
+| --- | --- | --- |
+| A letter of the terminal holds | eight squares, two across and four down: an octant | two squares, one over the other: a half block |
+| The name | the page's own letters, each over the edge of the one before it, with its side behind it and the deep of its colour behind that: five lines, in a top of six | letters of five squares, each with its side: a top of four lines |
+| A heading | the page's own letters, in one colour: two lines | letters of five squares, with their sides: three lines |
+| Is drawn by | a terminal that draws octants itself: they are in hardly any font | every terminal |
+
+The page's letters are read out of its font, Press Start 2P, which the program holds for the
+page: each letter's outline is filled square by square. A letter of the terminal has two
+colours and no more, so where a third falls into its room the outline is kept before the
+shading; and that is why a fine heading has no side behind its letters, and why the name
+stands upright where the page turns each letter a little.
+
+A terminal cannot be asked whether it draws octants, and one that does not shows a box in
+the place of each. So with nothing chosen it is `Fine` in Rex, which is known to draw them,
+and `Squares` in every other terminal: choose `Fine` there to see whether yours does.
+
+A heading is in squares where the window has 32 lines or more, and in letters in a lower one;
 on the light page its letters are the dark of its colour, so that they are read. What runs and
 the programs are cards with their family's colour at the edge, what starts is green and what
 stops is pink, and a window in front dims what is behind it.

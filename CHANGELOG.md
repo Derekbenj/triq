@@ -2,6 +2,15 @@
 
 ## Not yet released
 
+- **In a terminal that draws octants, `triq serve --term` has the page's own letters.** Its
+  name and its headings were letters of five squares, two squares to a letter of the
+  terminal, which is as fine as every terminal draws: a heading was three lines high. Of
+  octants, eight squares to a letter, a heading is the page's own letters, read out of its
+  font, two lines high; and the name is those letters twice as large, each over the edge of
+  the one before it, with its side and the deep of its colour behind it, as on the page.
+  `Settings` chooses between `Fine` and `Squares`, with `l`, and it is remembered. With
+  nothing chosen it is `Fine` in Rex, which is known to draw octants, and `Squares` elsewhere:
+  a terminal cannot be asked, and one that does not draw them shows a box for each.
 - **A service that a program was removing as it ended no longer stands in the way.** iceoryx2
   removes a service in steps, when the last program lets go of it. A program that ended between
   two of them, killed in that instant or ended while a thread of it was still letting go, left
