@@ -1759,6 +1759,49 @@ mod tests {
     }
 
     #[test]
+    fn a_wire_that_would_pass_behind_a_card_on_its_way_forward_is_taken_past_it() {
+        // Two cards side by side with a third between them, right where the wire would go.
+        let (source, target) = (
+            Rect::from_min_max(pos2(0.0, 80.0), pos2(100.0, 140.0)),
+            Rect::from_min_max(pos2(500.0, 80.0), pos2(600.0, 140.0)),
+        );
+        let between = Rect::from_min_max(pos2(250.0, 60.0), pos2(350.0, 160.0));
+        let (from, to) = (pos2(100.0, 100.0), pos2(500.0, 100.0));
+        let cards = [source, between, target];
+        assert!(hidden(30.0, false, true, from, to, source, target, &cards));
+        // It goes out to the right, across over the card in its way, as near to the straight
+        // way as is clear of it, and in from the left: behind none of the three.
+        let way = past(from, to, &cards, &[], CLEAR).expect("a way past it");
+        assert_eq!(
+            (way.right, way.lane, way.left),
+            (100.0 + CLEAR, 100.0 - 3.0 * CLEAR, 500.0 - CLEAR)
+        );
+        assert!(!cards.into_iter().any(|card| behind(&way, from, to, card)));
+        // Its stretch across runs on from the right of the one card to the left of the other.
+        let wire = wire_around(from, to, way);
+        assert_eq!((wire.turns, wire.segments[0].0, wire.segments[4].1), (4, from, to));
+        assert!(wire.segments[2].0.x < wire.segments[2].1.x);
+        for turn in 0..4 {
+            let (before, after, centre) =
+                (wire.segments[turn].1, wire.segments[turn + 1].0, wire.turn_centers[turn]);
+            let radius = wire.turn_radii[turn];
+            assert!(((before - centre).length() - radius).abs() < 1e-3);
+            assert!(((after - centre).length() - radius).abs() < 1e-3);
+            assert!((before - centre).dot(after - centre).abs() < 1e-3);
+        }
+        // A second wire the same way goes across beside the first.
+        let taken = stretches(from, to, &way);
+        let (low, low_to) = (pos2(100.0, 120.0), pos2(500.0, 120.0));
+        let second = past(low, low_to, &cards, &taken, CLEAR).expect("a way past it");
+        assert!((second.lane - way.lane).abs() >= CLEAR);
+        assert!(!cards.into_iter().any(|card| behind(&second, low, low_to, card)));
+
+        // With nothing between the two, the wire is hidden by nothing and stays a curve.
+        let aside = Rect::from_min_max(pos2(250.0, 300.0), pos2(350.0, 400.0));
+        assert!(!hidden(30.0, false, true, from, to, source, target, &[source, aside, target]));
+    }
+
+    #[test]
     fn a_wire_taken_round_is_five_stretches_with_a_rounded_turn_between_each_and_the_next() {
         let (from, to) = (pos2(600.0, 150.0), pos2(100.0, 200.0));
         let way = Around {
