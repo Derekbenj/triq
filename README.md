@@ -491,7 +491,9 @@ hand, is the workbench's, which is one of the programs the page starts.
 
 - **Start a program.** Every program of triq that is found, as the tool finds them, is on the
   page, family by family, those of a family in two columns where the page is wide enough:
-  `algorithm-sensors` is under `algorithm`. `Start` starts one as a
+  `algorithm-sensors` is under `algorithm`. (What a library's programs are called to be listed
+  so, and how its folder is registered, is in [A library of your own](#a-library-of-your-own).)
+  `Start` starts one as a
   process of its own. `with arguments` opens a box for what would be typed after its name in a
   terminal, and offers what it was started with before. Under the box the program says what
   it takes, in its own words, with each option it names to click: the page asks it with
@@ -638,6 +640,144 @@ another. `Ctrl-C` ends it alone at any time, and what runs is left running.
 
 It has no mouse. And a list has each node's ports under it, where the page shows them at a
 click.
+
+## A library of your own
+
+A library of nodes is a repository of its own that depends on triq. Nothing in triq is changed
+for it and nothing of it is put into triq: its programs are found by what they are called, in
+a folder that is registered once. Three things make a library show up beside triq's own, on
+the page of `triq serve`, in its terminal, in the tool and in the workbench:
+
+1. Its programs are called `triq-`, a family, and a name: `triq-robot-arm`.
+2. Each program is one runtime that offers the library's kinds of node.
+3. The folder its programs are built into is registered.
+
+**How it is laid out.** One workspace, with the messages in a crate of their own and a crate
+for each set of nodes that go together. It is how `triq-nodes` is laid out
+([Programs built on it](#programs-built-on-it)), with less in it:
+
+```text
+robot/
+  Cargo.toml                    the workspace: a line in `members` for each crate
+  messages/                     robot-messages: every message, and no node
+    src/lib.rs
+  arm/                          robot-arm: the nodes of the arm
+    src/lib.rs                  what its kinds are called, and `offer`
+    src/joint.rs                a file for each kind of node
+    src/bin/triq-robot-arm.rs   the program: a runtime that offers them
+    tests/
+```
+
+What a crate is called is the library's own business. What a *program* is called is what triq
+goes by, and Cargo calls a program after its file in `src/bin/`, after the `name` of a
+`[[bin]]` section, or after the package when the program is its `src/main.rs`.
+
+The messages are apart so that whoever is at the other end of a wire can have them without
+building the nodes. Two ports are wired when they carry the same message, which is one of the
+same name, size and alignment. So a second library whose nodes are to be wired to this one's
+depends on `robot-messages`, and does not write the messages again.
+
+**The library says what it offers,** in one function, so that any program can offer it: its
+own, and one that puts several libraries into one runtime, or makes a
+[group](#groups-of-nodes) of their kinds.
+
+```rust
+// arm/src/lib.rs
+mod joint;
+
+/// The kinds of node this crate offers.
+pub const JOINT: &str = "joint";
+
+/// Offer this crate's kinds of node on `runtime`.
+pub fn offer(runtime: &triq::Runtime) -> triq::Result {
+    runtime.register::<joint::Joint>(JOINT)
+}
+```
+
+**The program is a runtime that offers them,** and little else:
+
+```rust
+// arm/src/bin/triq-robot-arm.rs
+fn main() -> triq::Result {
+    triq::help(
+        "usage: triq-robot-arm [--runtime <name>]\n  a runtime that offers joint nodes\n  --runtime <name>  what its runtime is called: arm, unless another is given",
+    );
+    let told: Vec<String> = std::env::args().skip(1).collect();
+    let named = told.iter().position(|word| word == "--runtime").and_then(|at| told.get(at + 1));
+    let name = named.map_or("arm", String::as_str);
+    let rt = triq::Runtime::builder(name).pool("main", 2).start()?;
+    robot_arm::offer(&rt)?;
+    println!("runtime {name} offers {}", robot_arm::JOINT);
+    rt.wait(); // until another program asks it to shut down
+    Ok(())
+}
+```
+
+Each part of it is there for something the page of `triq serve` does, and its terminal with it:
+
+| The page | What the program does for that |
+| --- | --- |
+| lists it, under its family | is called `triq-<family>-<name>` |
+| says what it takes, under the box for its arguments, with each option to click | calls `triq::help`, first in `main` |
+| starts a second one beside the first, under a name that is free | takes its runtime's name after `--runtime` |
+| shows on its card the runtime it is, and how many nodes that has | starts its runtime in the process that was started: the two are matched by that |
+| `Stop` | ends when its runtime is asked to shut down: `rt.wait()` returns then, and a program with a loop of its own looks at `rt.stopping()` |
+| says why one ended that ended by itself | returns what went wrong from `main`, which prints it |
+| shows the last line it printed | prints what a person wants next: here what it offers, and often a line to try |
+
+**What its name does.** Of `triq-robot-arm`:
+
+| Part | What it is for |
+| --- | --- |
+| `triq-` | The program is found: by the tool, the page, the terminal, and `triq::programs()`. |
+| `robot`, up to the first `-` | Its family. The page lists the programs of a family together, under that word and in the family's colour, and can show one family alone. |
+| `arm`, the rest | What its card is called, under the family. |
+
+- A program whose name is one word, `triq-robot`, is of no family. It is listed with triq's
+  own, under `triq`.
+- The family is the first word and nothing more, so it is chosen for what is to stand together.
+  `triq-nodes` calls its programs by what they are, `triq-algorithm-sensors` and
+  `triq-stack-quadcopter`, and its families are `algorithm` and `stack`. A library that wants
+  its programs kept together begins each with its own name, as `triq-robot-arm` and
+  `triq-robot-base` do.
+- Five families have a colour of their own: `algorithm`, `peripheral`, `physics`, `simulator`
+  and `stack`. Another is given one of five by the letters of its name, the same on the page
+  and in the terminal.
+- A file with a dot in what follows `triq-` is not taken for a program. Of two programs of one
+  name the one found first is run: beside the tool, then in the folders registered, in the
+  order they were registered in, then on the `PATH`.
+
+**Registering it.** The programs are built into a folder, the `target/release` of the
+workspace, and that folder is registered, once, in any of three ways:
+
+- On the page of `triq serve`: `Settings`, at the top, has the folders that are registered
+  under `Where programs are looked for`. Type the folder there and press `Register`. `Remove`
+  beside a folder takes it out again.
+- In the terminal of `triq serve --term`: `,` is `Settings`. There `r` types a folder to
+  register, and `u` takes out the one that is selected.
+- With the tool: `triq register ~/robot/target/release`, and `triq unregister` with the same.
+
+It is the folder that is registered, not its programs. Whatever is built into it later is
+found as well, and a page that is open has it within a few seconds. The folders are kept for
+one person on one machine, in `~/.config/triq/folders`; more of that is under
+["From another program"](#from-another-program). A program that `cargo install` has put
+beside the tool is found with nothing registered.
+
+**Then it is there:**
+
+```sh
+cargo build --release
+triq register target/release
+triq robot-arm                   # or `Start` on its card, under `robot`, on the page
+# and from another terminal, or on the page's command line:
+triq spawn arm joint elbow --params '{"gain": 0.2}'
+triq list                        # the runtime arm, the kind joint it offers, and the node elbow
+```
+
+The workbench has the runtime with its kinds to make nodes of, and wires them to the nodes
+of any other library whose ports carry the same messages. A second program beside the first,
+`triq-robot-arm-views`, is where the library's own views of its messages go:
+see [Views of your own](#views-of-your-own).
 
 ## The workbench
 
@@ -1278,7 +1418,9 @@ is drawn again whenever any part of it has something new.
 `triq-nodes` uses the library the way any project does: one workspace, with a
 crate for the messages and one for each peripheral, simulator and algorithm.
 Each crate of nodes is a library and two small programs, one that offers its
-nodes and one that is a window with its views. It is not public yet.
+nodes and one that is a window with its views. It is not public yet. How a library of
+your own is laid out, called and registered is in
+[A library of your own](#a-library-of-your-own).
 
 | Crate | What to read it for |
 | --- | --- |
