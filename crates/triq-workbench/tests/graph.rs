@@ -174,6 +174,118 @@ fn tidying_puts_every_card_right_of_what_feeds_it() -> triq::Result {
     Ok(())
 }
 
+/// A machine of its own for tidying: a runtime whose nodes are made and wired as a test says.
+struct Wired {
+    runtime: Runtime,
+    _sources: Vec<ImuPorts>,
+}
+
+impl Wired {
+    /// Sources, which only send; filters, each with an input and an output; and wires, each
+    /// from the output of one to the input of another.
+    fn new(sources: &[&str], filters: &[&str], wires: &[(&str, &str)]) -> triq::Result<Self> {
+        let runtime = Runtime::new(&unique("wired"))?;
+        runtime.register::<Filter>("filter")?;
+        let sources = sources.iter().map(|name| runtime.attach(name)).collect::<triq::Result<Vec<ImuPorts>>>()?;
+        for name in filters {
+            runtime.spawn_kind("filter", name, triq::Placement::Dedicated, serde_json::json!({ "alpha": 0.5 }))?;
+        }
+        for (from, to) in wires {
+            let output = if filters.contains(from) { "smooth" } else { "pose" };
+            runtime.connect(&format!("{from}/{output}"), &format!("{to}/raw"))?;
+        }
+        Ok(Self { runtime, _sources: sources })
+    }
+
+    /// The cards of it, tidied: each by its name with where it is, as large as it is taken to be.
+    fn tidied(&self) -> std::collections::BTreeMap<String, Rect> {
+        let mut snarl = Snarl::new();
+        graph::sync(&mut snarl, &[self.runtime.inventory()]);
+        graph::tidy(&mut snarl);
+        snarl
+            .nodes_pos()
+            .map(|(pos, card)| (card.name().to_owned(), Rect::from_min_size(pos, graph::size(card))))
+            .collect()
+    }
+}
+
+#[test]
+fn tidying_puts_cards_in_columns_and_what_talks_together_side_by_side() -> triq::Result {
+    // Three things on one machine that have nothing to do with each other: a world and what
+    // draws its bodies; a pad, its pilot, and a vehicle the pilot flies and hears from, which
+    // is a loop; and a recorder that nothing is wired to.
+    let wired = Wired::new(
+        &["world", "pad", "recorder"],
+        &["bodies", "pilot", "vehicle"],
+        &[("world", "bodies"), ("pad", "pilot"), ("pilot", "vehicle"), ("vehicle", "pilot")],
+    )?;
+    let cards = wired.tidied();
+    let all: Vec<(&String, &Rect)> = cards.iter().collect();
+    for (index, (name, card)) in all.iter().enumerate() {
+        for (other_name, other) in &all[index + 1..] {
+            assert!(!card.expand(10.0).intersects(**other), "{name} and {other_name} are over each other: {cards:#?}");
+        }
+    }
+    // What feeds a card is a column to its left, with room for wires between; and of the
+    // loop one wire goes back, from the vehicle to the pilot that the pad feeds.
+    for (from, to) in [("world", "bodies"), ("pad", "pilot"), ("pilot", "vehicle")] {
+        assert!(cards[from].right() + 60.0 < cards[to].left(), "{from} is left of {to}: {cards:#?}");
+    }
+    // Two cards that only talk to each other stand side by side, their wire level: and none
+    // of the others' cards is between them, nor their wires across.
+    let pin = |card: &Rect| card.top();
+    assert_eq!(pin(&cards["world"]), pin(&cards["bodies"]));
+    assert_eq!(pin(&cards["pad"]), pin(&cards["pilot"]));
+    let block = |names: &[&str]| {
+        let tops = names.iter().map(|name| cards[*name].top());
+        let bottoms = names.iter().map(|name| cards[*name].bottom());
+        (tops.fold(f32::MAX, f32::min), bottoms.fold(f32::MIN, f32::max))
+    };
+    let (flying, drawing, alone) =
+        (block(&["pad", "pilot", "vehicle"]), block(&["world", "bodies"]), block(&["recorder"]));
+    assert!(flying.1 < drawing.0 && drawing.1 < alone.0, "one under another, the largest first: {cards:#?}");
+    Ok(())
+}
+
+#[test]
+fn tidying_gives_every_step_of_a_chain_a_column_of_its_own() -> triq::Result {
+    // A source that feeds every step of a chain, as a vehicle's state feeds every node of its
+    // stack, and from the last step back to the first, as the stack drives the vehicle.
+    let wired = Wired::new(
+        &[],
+        &["body", "manager", "follower", "cascade"],
+        &[("body", "manager"), ("manager", "follower"), ("follower", "cascade"), ("cascade", "body")],
+    )?;
+    let cards = wired.tidied();
+    // One wire of the loop goes back: the one into the card that feeds the most, which is
+    // then the first. Each of the others is a column on from what feeds it, at one height.
+    let columns: Vec<f32> = ["body", "manager", "follower", "cascade"].map(|name| cards[name].left()).to_vec();
+    assert!(columns.windows(2).all(|pair| pair[0] + 100.0 < pair[1]), "{cards:#?}");
+    let tops: BTreeSet<i64> = cards.values().map(|card| card.top() as i64).collect();
+    assert_eq!(tops.len(), 1, "a chain is level: {cards:#?}");
+
+    // Two that are fed by one card share a column, one under the other, in the order of
+    // what feeds them where that tells them apart.
+    let wired = Wired::new(
+        &["first", "second"],
+        &["one", "two", "both"],
+        &[("first", "one"), ("second", "two"), ("one", "both"), ("two", "both")],
+    )?;
+    let cards = wired.tidied();
+    assert_eq!(cards["one"].left(), cards["two"].left());
+    assert_eq!(
+        cards["first"].top() < cards["second"].top(),
+        cards["one"].top() < cards["two"].top(),
+        "wires do not cross: {cards:#?}"
+    );
+    assert!(
+        cards["one"].bottom().min(cards["two"].bottom()) + 30.0 < cards["one"].top().max(cards["two"].top()),
+        "{cards:#?}"
+    );
+    assert!(cards["both"].left() > cards["one"].right() + 60.0);
+    Ok(())
+}
+
 #[test]
 fn a_chart_times_a_rate_by_when_the_samples_were_sent() -> triq::Result {
     // 29 samples between two readings half a second apart. Their send times say sixty a
