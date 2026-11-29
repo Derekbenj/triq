@@ -29,6 +29,40 @@ fn send(scene: &Scene, count: u64) -> triq::Result {
     Ok(())
 }
 
+/// The machine as it reads once a sample has gone all the way through, sent as the reading was
+/// taken: what comes after is timed from that sample. A port's first samples have no rate,
+/// since there is none before them to time them from.
+fn primed(scene: &Scene) -> triq::Result<Vec<triq::Inventory>> {
+    send(scene, 1)?;
+    while scene.viewer.pose.recv()?.is_some() {}
+    let nothing_yet: Vec<triq::Inventory> =
+        scene.inventories().into_iter().map(|read| triq::Inventory { nodes: Vec::new(), ..read }).collect();
+    Ok(later(&nothing_yet, scene.inventories(), [Duration::ZERO; 2]))
+}
+
+#[test]
+fn a_connection_slower_than_the_readings_keeps_its_rate_between_its_samples() -> triq::Result {
+    let scene = Scene::new()?;
+    let (filtered, _) = connections(&scene);
+    let mut history = History::default();
+    let mut reading = primed(&scene)?;
+    history.record(&reading);
+    // Read every tenth of a second, with one sample a second: at every tenth reading.
+    let mut rates = Vec::new();
+    for read in 1..=30 {
+        send(&scene, u64::from(read % 10 == 0))?;
+        reading = later(&reading, scene.inventories(), [Duration::from_millis(100); 2]);
+        history.record(&reading);
+        rates.push(history.points(&filtered).last().expect("a point for every reading").rate);
+    }
+    // Until the second sample there is nothing to say. From then on it is one a second, also
+    // in the half of every second in which the half second before holds no sample: the line a
+    // chart draws of it is level, where it went up to one and down to nothing every second.
+    assert!(rates[..9].iter().all(|rate| *rate == 0.0), "{rates:?}");
+    assert!(rates[9..].iter().all(|rate| *rate == 1.0), "{rates:?}");
+    Ok(())
+}
+
 #[test]
 fn a_connection_gets_a_point_for_what_happened_between_two_readings() -> triq::Result {
     let scene = Scene::new()?;
@@ -36,7 +70,7 @@ fn a_connection_gets_a_point_for_what_happened_between_two_readings() -> triq::R
     let mut history = History::default();
     assert_eq!(history.newest(), None);
 
-    let first = scene.inventories();
+    let first = primed(&scene)?;
     history.record(&first);
     // The viewer's other input is connected to nothing.
     // Which of the two inputs comes first depends on the names the two runtimes were given.
@@ -81,7 +115,7 @@ fn a_rate_is_measured_over_half_a_second_however_often_the_machine_is_read() -> 
     let scene = Scene::new()?;
     let (filtered, _) = connections(&scene);
     let mut history = History::default();
-    let mut reading = scene.inventories();
+    let mut reading = primed(&scene)?;
     history.record(&reading);
 
     // Read every tenth of a second: ten samples each time for half a second, then none.
@@ -93,9 +127,10 @@ fn a_rate_is_measured_over_half_a_second_however_often_the_machine_is_read() -> 
         rates.push(history.points(&filtered).last().expect("a point for every reading").rate.round());
     }
     // Counted over a tenth of a second, one sample more or less would be ten
-    // a second. So every point is about the half second before it, and a
-    // stream that stops is seen to run down over that long.
-    assert_eq!(rates, [100.0, 100.0, 100.0, 100.0, 100.0, 80.0, 60.0, 40.0, 20.0, 0.0, 0.0]);
+    // a second. So every point is about the half second before it. What was
+    // sent in it is timed by when it was sent: a stream that stops reads as
+    // fast as it ran while any of it is within that half second, and then nothing.
+    assert_eq!(rates, [100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 0.0, 0.0]);
     let times: Vec<f64> = history.points(&filtered).map(|point| point.at).collect();
     assert!(times.windows(2).all(|pair| (pair[1] - pair[0] - 0.1).abs() < 1e-6), "ten points a second");
     Ok(())
@@ -173,7 +208,7 @@ fn a_line_is_cut_where_it_crosses_the_edges_of_what_is_in_view() -> triq::Result
     let scene = Scene::new()?;
     let (filtered, _) = connections(&scene);
     let mut history = History::default();
-    let mut reading = scene.inventories();
+    let mut reading = primed(&scene)?;
     history.record(&reading);
     // 80, 60, 20 and 40 samples a second, at two, four, six and eight seconds.
     for samples in [160, 120, 40, 80] {
@@ -214,7 +249,7 @@ fn an_output_gets_a_point_for_how_fast_it_sent() -> triq::Result {
     // An output nobody hears is measured like any other.
     let unheard: ImuPorts = scene.robot.attach("spare")?;
     let mut history = History::default();
-    let first = scene.inventories();
+    let first = primed(&scene)?;
     history.record(&first);
     assert_eq!(history.outputs().collect::<Vec<_>>(), [&sensor, &passed_on, &spare], "sorted by name");
     assert_eq!(history.sending(&sensor), None, "one reading says nothing about the time between two");

@@ -117,8 +117,9 @@ impl Scene {
     }
 }
 
-/// Pretend each runtime took its second reading this long after its first,
-/// and that the newest sample of every port was sent just as it did.
+/// Pretend each runtime took its second reading this long after its first, and that the
+/// newest sample of every port that sent or heard something since was sent just as it did.
+/// A port with nothing new has its newest sample from when it was sent, as before.
 pub fn later(
     before: &[triq::Inventory],
     mut after: Vec<triq::Inventory>,
@@ -126,10 +127,34 @@ pub fn later(
 ) -> Vec<triq::Inventory> {
     for ((after, before), elapsed) in after.iter_mut().zip(before).zip(elapsed) {
         after.taken_ns = before.taken_ns + elapsed.as_nanos() as u64;
+        // What each counter of the first reading was at, and when its newest sample was sent.
+        let was = |port: String| {
+            let nodes = before.nodes.iter();
+            let found = nodes.flat_map(|node| {
+                let heard = node.inputs.iter().flat_map(move |input| {
+                    input.sources.iter().map(move |source| {
+                        (
+                            format!("{}/{}<{}", node.name, input.port.name, source.output),
+                            source.received,
+                            source.sent_ns,
+                        )
+                    })
+                });
+                heard.chain(node.outputs.iter().map(|output| (output.service.clone(), output.sent, output.sent_ns)))
+            });
+            found.into_iter().find(|(name, _, _)| *name == port).map_or((0, 0), |(_, count, sent)| (count, sent))
+        };
         for node in &mut after.nodes {
-            let sources = node.inputs.iter_mut().flat_map(|input| &mut input.sources);
-            sources.filter(|source| source.received > 0).for_each(|source| source.sent_ns = after.taken_ns);
-            node.outputs.iter_mut().filter(|output| output.sent > 0).for_each(|output| output.sent_ns = after.taken_ns);
+            for input in &mut node.inputs {
+                for source in &mut input.sources {
+                    let (count, sent) = was(format!("{}/{}<{}", node.name, input.port.name, source.output));
+                    source.sent_ns = if source.received > count { after.taken_ns } else { sent };
+                }
+            }
+            for output in &mut node.outputs {
+                let (count, sent) = was(output.service.clone());
+                output.sent_ns = if output.sent > count { after.taken_ns } else { sent };
+            }
         }
     }
     after

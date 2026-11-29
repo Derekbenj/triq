@@ -40,10 +40,10 @@ fn the_feed_follows_the_machine_and_carries_out_requests() -> triq::Result {
 
     // Rates come by themselves too, from one reading of the counters to the next.
     let sending = format!("{robot_name}/imu/pose");
-    assert!(feed.rates().get(&sending).is_none_or(|rate| *rate == 0.0), "nothing is flowing yet");
+    assert!(feed.rates().get(&sending).is_none_or(|rate| rate.per_second == 0.0), "nothing is flowing yet");
     assert!(wait_for(|| {
         imu.pose.send(Pose::default()).expect("send");
-        feed.rates().get(&sending).is_some_and(|rate| *rate > 10.0)
+        feed.rates().get(&sending).is_some_and(|rate| rate.per_second > 10.0)
     }));
 
     // And every reading adds to what is kept of each connection's past: ten points a second.
