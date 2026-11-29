@@ -2,6 +2,13 @@
 
 ## Not yet released
 
+- **The workbench no longer closes when a chart has no room for what its grid writes.** With
+  the Charts in a pane a few lines high, as when they share a low place with other windows
+  and come to the front there, a chart was lower than one of the values its grid writes on
+  it, and the workbench ended with `min > max`. What is written on a chart is left out where
+  the chart has no room for it: on a chart of lines, and on one of numbers against each
+  other. A chart held still with less of the past kept than a twentieth of a second had the
+  same fault in its window of time.
 - **In a terminal that draws octants, `triq serve --term` has the page's own letters.** Its
   name and its headings were letters of five squares, two squares to a letter of the
   terminal, which is as fine as every terminal draws: a heading was three lines high. Of
