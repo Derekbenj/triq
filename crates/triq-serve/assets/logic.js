@@ -231,6 +231,7 @@ const SHEET = [
   ['Wire', { connect: 'Have an input hear an output. Both must carry the same message.', disconnect: 'Cut that wire.' }],
   ['Change', { change: 'Change the settings named, and leave the others.', set: 'Give a node all of its settings anew: one that is left out is its default again.', group: 'Put a node in a group, or with no name in none.', pause: 'Keep a node from running.', resume: 'Let it run again.' }],
   ['Stop', { shutdown: 'Ask a runtime to shut down, and its program with it.' }],
+  ['Mend', { mend: 'Clear away what programs left unfinished as they ended: a service that one of them was making or removing, for which a runtime of that name does not start. What a running program holds is left as it is.' }],
   ['Programs', { register: 'Have the programs of a folder found from now on, with nothing on the PATH.', unregister: 'Take a folder out of those again.' }],
 ];
 

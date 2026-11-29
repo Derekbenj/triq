@@ -429,7 +429,7 @@ pub fn standing(node: &Value) -> String {
 }
 
 /// The cheat sheet: what each command of the tool is for, and which go together.
-const SHEET: [(&str, &[(&str, &str)]); 6] = [
+const SHEET: [(&str, &[(&str, &str)]); 7] = [
     (
         "Look",
         &[
@@ -470,6 +470,13 @@ const SHEET: [(&str, &[(&str, &str)]); 6] = [
         ],
     ),
     ("Stop", &[("shutdown", "Ask a runtime to shut down, and its program with it.")]),
+    (
+        "Mend",
+        &[(
+            "mend",
+            "Clear away what programs left unfinished as they ended: a service that one of them was making or removing, for which a runtime of that name does not start. What a running program holds is left as it is.",
+        )],
+    ),
     (
         "Programs",
         &[
