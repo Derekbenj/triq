@@ -597,7 +597,7 @@ fn the_command_line_takes_what_would_be_typed_after_triq_and_shows_what_comes_of
     letter(&mut term, '2');
     term.paste("# two of them\npause robot/first\n$ triq pause robot/second\n");
     let pasted = seen(&term);
-    assert!(pasted.contains("2 lines were pasted.") && foot(&term).contains("Enter Run them"), "{pasted}");
+    assert!(pasted.contains("2 lines to run.") && foot(&term).contains("Enter Run them"), "{pasted}");
     assert!(foot(&term).contains("Esc Forget them") && !pasted.contains("asked: pause robot/first"));
     press(&mut term, KeyCode::Enter);
     assert!(until(&mut term, |seen| seen.contains("asked: pause robot/first")
@@ -623,6 +623,93 @@ fn the_command_line_takes_what_would_be_typed_after_triq_and_shows_what_comes_of
     write(&mut term, "clear");
     press(&mut term, KeyCode::Enter);
     assert!(seen(&term).contains("Type what you would type after triq in a terminal"));
+    close(term);
+}
+
+/// What is written before the cursor of a box that is typed in, on the cursor's own line: the
+/// cursor is the one letter drawn on the colour that letters are written in.
+fn before_cursor(term: &Term) -> String {
+    let (buffer, seen) = (buffer(term, 130, 44), seen(term));
+    let at = (0..44).flat_map(|y| (0..130).map(move |x| (x, y))).find(|at| buffer[*at].bg == DARK.text);
+    let (x, y) = at.unwrap_or_else(|| panic!("no cursor is drawn:\n{seen}"));
+    let line: String = seen.lines().nth(y as usize).unwrap_or_default().chars().take(x as usize).collect();
+    line.trim_start().to_owned()
+}
+
+#[test]
+fn lines_that_were_pasted_together_are_changed_in_a_box_before_they_are_run() {
+    let mut term = term("several", Vec::new());
+    letter(&mut term, '2');
+    term.paste("# three of them\npause robot/first\n$ triq pause robot/secnd\npause robot/third\n");
+    // They are in a box that is typed in, as on the page, in the page's words. Nothing is run yet.
+    let pasted = seen(&term);
+    assert!(pasted.contains("3 lines to run. Change them here first, if they are not as they should be."), "{pasted}");
+    assert!(!pasted.contains("asked:"), "{pasted}");
+    let keys = foot(&term);
+    for key in ["Enter Run them", "Esc Forget them", "Ctrl-N a new line", "Ctrl-K takes the line out"] {
+        assert!(keys.contains(key), "{key:?} is not among the keys: {keys}");
+    }
+    // The next letter goes where the cursor is: at first after the last of the lines. The line
+    // that is typed after triq has no cursor meanwhile.
+    assert_eq!(before_cursor(&term), "pause robot/third");
+    assert!(!line_with(&pasted, "triq ▸").contains('█'), "{pasted}");
+
+    // The second line is mended: up to it, back over its last two letters, and the letter it lacked.
+    press(&mut term, KeyCode::Up);
+    press(&mut term, KeyCode::Left);
+    press(&mut term, KeyCode::Left);
+    assert_eq!(before_cursor(&term), "pause robot/sec");
+    letter(&mut term, 'o');
+    assert!(seen(&term).contains("pause robot/second"), "{}", seen(&term));
+    // Backspace takes the letter before the cursor, and Delete the one under it.
+    letter(&mut term, 'x');
+    press(&mut term, KeyCode::Backspace);
+    press(&mut term, KeyCode::Delete);
+    assert!(seen(&term).contains("pause robot/secod"), "{}", seen(&term));
+    letter(&mut term, 'n');
+    assert_eq!(before_cursor(&term), "pause robot/secon");
+
+    // The third line is taken out, and another is added under the second and typed.
+    press(&mut term, KeyCode::Down);
+    ctrl(&mut term, 'k');
+    let two = seen(&term);
+    assert!(two.contains("2 lines to run.") && !two.contains("pause robot/third"), "{two}");
+    ctrl(&mut term, 'n');
+    write(&mut term, "pause robot/last");
+    assert!(seen(&term).contains("3 lines to run."), "{}", seen(&term));
+    // A line with nothing on it is none to run. What is pasted into the box goes where the cursor is.
+    ctrl(&mut term, 'n');
+    assert!(seen(&term).contains("3 lines to run."), "{}", seen(&term));
+    term.paste("resume robot/first\nresume robot/last\n");
+    assert!(seen(&term).contains("5 lines to run."), "{}", seen(&term));
+    assert_eq!(before_cursor(&term), "resume robot/last");
+    // At the start of a line, Backspace joins it to the one before it.
+    press(&mut term, KeyCode::Home);
+    press(&mut term, KeyCode::Backspace);
+    assert_eq!(before_cursor(&term), "resume robot/first");
+    assert!(seen(&term).contains("resume robot/firstresume robot/last"), "{}", seen(&term));
+    ctrl(&mut term, 'k');
+    assert!(seen(&term).contains("3 lines to run."), "{}", seen(&term));
+
+    // Enter runs what the box holds then, one after another.
+    press(&mut term, KeyCode::Enter);
+    let asked = |seen: &str, line: &str| seen.contains(&format!("asked: pause robot/{line}"));
+    assert!(
+        until(&mut term, |seen| ["first", "second", "last"].iter().all(|line| asked(seen, line))),
+        "{}",
+        seen(&term)
+    );
+    let ran = seen(&term);
+    assert!(!ran.contains("robot/third") && !ran.contains("robot/secnd") && !ran.contains("resume"), "{ran}");
+    assert!(!ran.contains("to run.") && line_with(&ran, "triq ▸").contains('█'), "{ran}");
+
+    // Esc forgets them, and the command line is as it was.
+    term.paste("pause robot/one\npause robot/two\n");
+    assert!(seen(&term).contains("2 lines to run."));
+    press(&mut term, KeyCode::Esc);
+    let forgotten = seen(&term);
+    assert!(forgotten.contains("THE TRIQ TOOL") && !forgotten.contains("to run."), "{forgotten}");
+    assert!(!forgotten.contains("robot/one") && foot(&term).contains("Enter Run"), "{forgotten}");
     close(term);
 }
 
