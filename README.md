@@ -909,6 +909,14 @@ In `Runtimes`, `Graph` and `Details`:
   Every other card goes grey, with its wires. A node that merely hears the same output is one of
   those: with two rigs on one controller, a click on one rig greys the other and what hangs on
   it. A click beside the cards brings the colours back.
+- Wires are drawn behind the cards. A wire to an input that is to the right of its output is a
+  curve from the one to the other. A wire that goes back, to an input that is not to the right
+  of its output, as one of the wires of any loop does, would turn round right behind its
+  output and pass behind both of its cards, with neither end to be seen. It is taken round
+  them instead: out to the right of the card it leaves, across between the two cards or over
+  or under both, and into the card it comes to from the left, with rounded corners. Across, it
+  keeps clear of other cards where there is room for that; on its way down or up it may still
+  pass behind a card that is neither of its ends.
 - The box over `Runtimes` finds runtimes: type part of a name, or a process as `Runtimes` writes
   it, and those that have every word in their name or in their process are listed alone. A
   word is a pattern, as `triq list --filter` takes one: `alpha|bravo` is either.

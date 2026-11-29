@@ -2,6 +2,12 @@
 
 ## Not yet released
 
+- **A wire that goes back is taken round its two cards.** In the workbench's graph a wire to
+  an input left of its output, as one wire of every loop is, turned round behind its output
+  and passed behind the card it left and the card it came to: which pin it was of could not
+  be seen at either end. It leaves its output to the right now, goes across between the two
+  cards, or over or under both where they are side by side, and comes into its input from the
+  left. Wires that go forward are curves as before.
 - **The workbench no longer closes when a chart has no room for what its grid writes.** With
   the Charts in a pane a few lines high, as when they share a low place with other windows
   and come to the front there, a chart was lower than one of the values its grid writes on
