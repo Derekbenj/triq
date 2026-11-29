@@ -23,13 +23,20 @@
   It looks twice, a second apart, so that nothing a program is at this moment is touched, and
   leaves every service that some program holds. It is on the cheat sheet of `triq serve`, on
   the page and in the terminal, under `Mend`.
-- **A rate is counted over the last three seconds.** The tool, `triq-serve` and the workbench
-  counted a rate from one look at the machine to the next, half a second or a second on, so a
-  port that sends once a second read 1 and 0 in turn. They keep a `triq::Rates` now, which is
-  given every report of the machine and counts each port's rate from the newest reading that
-  is three seconds old; `Rates::over` takes another length. A port has its rate from its
-  second report on, as before. One that stops sending reads as it did for three seconds, and
-  then 0, where it read 0 at the next look before.
+- **A port slower than the looks at the machine keeps its rate between its samples.** A rate
+  is counted over the last half second, timed by when the samples were sent. Counted so, a
+  port that sends once a second read 1 and 0 in turn, as every other look had nothing new: in
+  the workbench beside its pin, and in the chart of its connection as a line that went up and
+  down every second. A look with nothing new now leaves the port the rate it had by its last
+  samples, until it has been silent three times as long as they were apart; then it reads 0.
+  So one a second reads `1.0/s`, one every ten seconds `0.10/s`, and a port that sends four
+  hundred a second and stops reads 0 at the next look, as before. From when the next sample
+  is late the rate says for how long nothing came, and the tool, the page of `triq serve` and
+  its terminal write that after it: `0.33/s (0 for 5 s)`. A port's first samples have no
+  rate, where one sample read `2/s` for a moment; and a rate under one a second is written
+  with two decimals. One piece of code counts all of it, `triq::Rates`, with `triq::Counter`
+  for one counter's part, which the workbench's charts use. `Rates::take` gives a `Rate` for
+  each port, with `per_second` and `silent`, and `GET /api/rates` of `triq-serve` the same.
 - **A chart is drawn as fast zoomed out as zoomed in.** Every frame, a chart went through
   every point it showed of every line: with half an hour of a number that comes four hundred
   times a second, 690,000 points a line, 6.6 ms a line a frame. Beside the points of a number

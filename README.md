@@ -338,10 +338,31 @@ locally.
 A runtime counts the samples its ports send and receive, and says when the newest was sent.
 A program that watches the machine works out from that how fast samples pass through every
 port. It keeps a `triq::Rates` and gives it every answer of `discover`: `rates.take(&machine)`
-is samples a second for each port, by its name as `runtime/node/port`. A rate is counted over
-the last three seconds, or as long as `Rates::over` is told, so that a port which sends once
-a second reads 1, and not 1 and 0 in turn; and it is timed by when the samples were sent, so
-that sixty a second reads 60, and not 58 or 62.
+is the rate of each port, by its name as `runtime/node/port`. A rate is counted over the last
+half second, or as long as `Rates::over` is told, so that what a port does now shows at the
+next look; and it is timed by when the samples were sent, so that sixty a second reads 60,
+and not 58 or 62.
+
+A port whose samples are further apart than the looks at the machine has looks with nothing
+new in them. Counted from one look to the next it would read its rate and 0 in turn. It
+keeps the rate it had instead: its samples were timed from one to the next, so one every
+three seconds reads a third, and a look with nothing new does not say that the port stopped.
+
+| A port that sends | Reads | Stops, and reads 0 after |
+| --- | --- | --- |
+| 400 a second | `400/s` | the next look: half a second |
+| once a second | `1.0/s` | 3 s |
+| once every 3 s | `0.33/s` | 9 s |
+| once every 10 s | `0.10/s` | 30 s |
+
+It reads 0 once it has been silent three times as long as its samples were apart: with
+three, one sample that is late or lost does not make it read 0. From when the next sample is
+late, the rate says for how long nothing came, `Rate::silent`, and written out it is
+`0.33/s (0 for 5 s)`: the rate the port had, and no sample for five seconds. So a rate that
+may no longer be true says so itself, before it gives way to 0. A port's first samples have
+no rate, since there is no sample before them to time them from; and a port that sends
+several at once, less often than three times what they average, reads that average and then
+0, until the next lot.
 
 A node's settings are changed in two ways, and `Runtime` has the same two:
 
@@ -430,8 +451,10 @@ offers; a runtime that has none is left out.
 
 **`triq watch` says how fast samples pass through each port.** From its second look at the
 machine on, each input and output has its rate after what it carries, `in  imu: Imu, 400/s`:
-samples a second, counted over the last three seconds. An input's is the sum over the outputs
-it hears. A port that stops sending reads as it did for those three seconds, and then 0.
+samples a second, as `triq::Rates` counts them (above). An input's is the sum over the outputs
+it hears. A port that sends less than twice a second keeps its rate between its samples, and
+once the next one is late it says for how long nothing came, `0.33/s (0 for 5 s)`, until it
+reads 0. The page of `triq serve` and its terminal write the same after each port.
 `triq list` looks once, and has no rates.
 
 **The tool is the way to the other programs of triq.** A program of triq is called `triq-` and
@@ -898,7 +921,9 @@ In `Runtimes`, `Graph` and `Details`:
   a node, or stop its program, and the wires to what heard it are gone: nothing waits for a node,
   and a node that is later given its name starts with no wires.
 - Beside every pin is the rate of what passes through it, such as `120/s`, or `0/s` when nothing
-  does: what a node takes in is on its left, and what it sends is on its right. `Details` adds how
+  does: what a node takes in is on its left, and what it sends is on its right. A port slower
+  than two samples a second keeps its rate between them, as everywhere (see
+  ["From another program"](#from-another-program)). `Details` adds how
   much was received and lost, the latency of the newest sample, the longest recent gap between two
   samples, and a node's last error.
 
@@ -1233,7 +1258,9 @@ and the workbench reads them ten times a second and keeps what they say. So a li
 second, whatever the rate of the data. Asking the runtimes it knows takes a millisecond or two each.
 Finding out which runtimes there are takes far longer, about a millisecond for every output on the
 machine, so the workbench does that only when a runtime announces that it came, went or changed,
-and every two seconds besides. A rate is taken over the half second before each point, and
+and every two seconds besides. A rate is taken over the half second before each point, and kept
+from one sample to the next by a connection whose samples are further apart than that, so that
+its line is level. It
 is timed by when the samples were sent: both ends of a connection report the send time of their
 newest sample, which the sender stamps on it. If samples were counted against the clock of the
 workbench's readings instead, sixty samples a second would read as 58, 60 or 62. The longest gap is
@@ -1521,11 +1548,11 @@ of a message.
 | `runtime/group.rs` | 133 | which group a node is in, and kinds that create a group of nodes |
 | `control.rs`, `remote.rs` | 548 | requests between programs, discovery, change announcements |
 | `inventory.rs`, `error.rs`, `raw.rs`, `lib.rs` | 457 | report types, what a change makes of settings, the error type, iceoryx2 type names |
-| `rates.rs` | 129 | how fast samples pass through each port, from the reports of the machine of late |
+| `rates.rs` | 217 | how fast samples pass through each port, from the reports of the machine of late, and what a port slower than the reports reads |
 | `unfinished.rs` | 152 | getting past a service that a program was removing as it ended, and clearing away one that a program was making |
 | `programs.rs` | 124 | the programs of triq on the machine, and the folders registered to hold them |
 
-About 4,210 lines including comments, plus the derive macros (108) and the command-line tool (352).
+About 4,300 lines including comments, plus the derive macros (108) and the command-line tool (347).
 Tests are in `crates/triq/tests`, one file per subject.
 
 ## Measurements
