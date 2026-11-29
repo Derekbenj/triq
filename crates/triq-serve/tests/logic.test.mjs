@@ -106,6 +106,7 @@ const USAGE = `usage:
   triq connect <runtime/node/output> <runtime/node/input>
   triq pause <runtime/node>
   triq shutdown <runtime>
+  triq mend                                   clear away the services that programs left unfinished as they ended
   triq <program> [what it is told]            run triq-<program>, as triq workbench runs triq-workbench
 
 programs here, each run as triq <its name>:
@@ -129,7 +130,7 @@ const MACHINE = [
 
 test('what the tool can be told is read from what it says, and said back for the command being typed', () => {
   const known = commands(USAGE);
-  assert.deepEqual(known.map((each) => each.command), ['list', 'spawn', 'connect', 'pause', 'shutdown']);
+  assert.deepEqual(known.map((each) => each.command), ['list', 'spawn', 'connect', 'pause', 'shutdown', 'mend']);
   assert.deepEqual(known[0], { command: 'list', takes: '', about: 'runtimes, factories, nodes and connections' });
   assert.equal(known[1].takes, '<runtime> <kind> <name> [--pool <pool>] [--params <json>]');
   assert.equal(hint('triq connect robot/imu', known), 'triq connect <runtime/node/output> <runtime/node/input>');
@@ -224,17 +225,19 @@ test('what the tool printed is read as what it is', () => {
 test('the cheat sheet has the commands the tool has, by what they are for, each with a line to try', () => {
   const known = [...commands(USAGE), { command: 'frobnicate', takes: '<thing>', about: 'a command of a newer tool' }];
   const parts = sheet(known, MACHINE, ['workbench', 'stack-quadcopter']);
-  assert.deepEqual(parts.map((part) => part.title), ['Look', 'Make and remove', 'Wire', 'Change', 'Stop', 'Programs', 'More']);
+  assert.deepEqual(parts.map((part) => part.title), ['Look', 'Make and remove', 'Wire', 'Change', 'Stop', 'Mend', 'Programs', 'More']);
   const entry = (command) => parts.flatMap((part) => part.entries).find((each) => each.command === command);
   // What a command takes is what the tool says; what it is for is said in a sentence.
   assert.equal(entry('spawn').takes, '<runtime> <kind> <name> [--pool <pool>] [--params <json>]');
   assert.ok(entry('connect').about.length > 20);
+  assert.ok(entry('mend').about.startsWith('Clear away what programs left unfinished'));
   // The lines to try are made of the names on the machine, so that they can be run as they are.
   assert.equal(entry('list').example, 'list');
   assert.equal(entry('spawn').example, 'spawn robot filter filter1');
   assert.equal(entry('connect').example, 'connect robot/imu/pose desk/viewer/pose');
   assert.equal(entry('pause').example, 'pause desk/viewer');
   assert.equal(entry('shutdown').example, 'shutdown desk');
+  assert.equal(entry('mend').example, 'mend');
   // A program is started by its name; and a command this page has no words for is listed with the tool's own.
   assert.deepEqual(entry('<program>'), { command: '<program>', takes: '[arguments]', about: entry('<program>').about, example: 'workbench' });
   assert.deepEqual(entry('frobnicate'), { command: 'frobnicate', takes: '<thing>', about: 'a command of a newer tool', example: 'frobnicate' });

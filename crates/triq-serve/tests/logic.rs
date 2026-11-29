@@ -35,6 +35,7 @@ const USAGE: &str = "usage:
   triq connect <runtime/node/output> <runtime/node/input>
   triq pause <runtime/node>
   triq shutdown <runtime>
+  triq mend                                   clear away the services that programs left unfinished as they ended
   triq <program> [what it is told]            run triq-<program>, as triq workbench runs triq-workbench
 
 programs here, each run as triq <its name>:
@@ -201,7 +202,7 @@ fn what_the_tool_can_be_told_is_read_from_what_it_says_and_said_back_for_the_com
     let known = commands(USAGE);
     assert_eq!(
         known.iter().map(|each| each.command.as_str()).collect::<Vec<_>>(),
-        ["list", "spawn", "connect", "pause", "shutdown"]
+        ["list", "spawn", "connect", "pause", "shutdown", "mend"]
     );
     assert_eq!((known[0].takes.as_str(), known[0].about.as_str()), ("", "runtimes, factories, nodes and connections"));
     assert_eq!(known[1].takes, "<runtime> <kind> <name> [--pool <pool>] [--params <json>]");
@@ -373,7 +374,7 @@ fn the_cheat_sheet_has_the_commands_the_tool_has_by_what_they_are_for_each_with_
     let parts = sheet(&known, &machine(), &words(&["workbench", "stack-quadcopter"]));
     assert_eq!(
         parts.iter().map(|part| part.title.as_str()).collect::<Vec<_>>(),
-        ["Look", "Make and remove", "Wire", "Change", "Stop", "Programs", "More"]
+        ["Look", "Make and remove", "Wire", "Change", "Stop", "Mend", "Programs", "More"]
     );
     let entry = |parts: &[Part], command: &str| {
         parts.iter().flat_map(|part| &part.entries).find(|each| each.command == command).cloned()
@@ -381,6 +382,7 @@ fn the_cheat_sheet_has_the_commands_the_tool_has_by_what_they_are_for_each_with_
     // What a command takes is what the tool says; what it is for is said in a sentence.
     assert_eq!(entry(&parts, "spawn").unwrap().takes, "<runtime> <kind> <name> [--pool <pool>] [--params <json>]");
     assert!(entry(&parts, "connect").unwrap().about.len() > 20);
+    assert!(entry(&parts, "mend").unwrap().about.starts_with("Clear away what programs left unfinished"));
     // The lines to try are made of the names on the machine, so that they can be run as they are.
     let tried = |parts: &[Part], command: &str| entry(parts, command).unwrap().example;
     assert_eq!(tried(&parts, "list"), "list");
@@ -388,6 +390,7 @@ fn the_cheat_sheet_has_the_commands_the_tool_has_by_what_they_are_for_each_with_
     assert_eq!(tried(&parts, "connect"), "connect robot/imu/pose desk/viewer/pose");
     assert_eq!(tried(&parts, "pause"), "pause desk/viewer");
     assert_eq!(tried(&parts, "shutdown"), "shutdown desk");
+    assert_eq!(tried(&parts, "mend"), "mend");
     // A program is started by its name; and a command this has no words for is listed with the tool's own.
     let program = entry(&parts, "<program>").unwrap();
     assert_eq!((program.takes.as_str(), program.example.as_str()), ("[arguments]", "workbench"));
