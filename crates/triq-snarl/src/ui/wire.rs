@@ -1329,10 +1329,38 @@ pub fn round(
         let right = source.right().max(target.right()) + clearance;
         (right, source.left().min(target.left()) - clearance, lanes)
     };
+    chosen(
+        from,
+        to,
+        (right, left),
+        &lanes,
+        cards,
+        taken,
+        clearance,
+        false,
+    )
+}
+
+/// triq: of the places a wire may go across, the first that no node lies under and that is
+/// not where another wire goes across; and how far right and left it goes up and down, which
+/// is beyond the wires that do so there already. Where every place across has a node under
+/// it, the wire takes the first that is no other wire's, unless it `must_be_clear`: then it
+/// has no way.
+#[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
+fn chosen(
+    from: Pos2,
+    to: Pos2,
+    (right, left): (f32, f32),
+    lanes: &[f32],
+    cards: &[Rect],
+    taken: &[(Pos2, Pos2)],
+    clearance: f32,
+    must_be_clear: bool,
+) -> Option<Around> {
     // Whether a node lies under a stretch across that is so high, or nearly; and whether a
     // stretch is where one of another wire is.
     let in_the_way = |lane: f32| {
-        let under = |card: &Rect| card.left() < right && left < card.right();
+        let under = |card: &Rect| card.left() < right.max(left) && right.min(left) < card.right();
         let near = |card: &Rect| {
             card.top() - clearance / 2.0 < lane && lane < card.bottom() + clearance / 2.0
         };
@@ -1345,9 +1373,15 @@ pub fn round(
         .iter()
         .copied()
         .find(|lane| free(lane) && !in_the_way(*lane));
-    let lane = clear
-        .or_else(|| lanes.iter().copied().find(free))
-        .or(lanes.first().copied())?;
+    let lane = match clear {
+        Some(lane) => lane,
+        None if must_be_clear => return None,
+        None => lanes
+            .iter()
+            .copied()
+            .find(free)
+            .or(lanes.first().copied())?,
+    };
     // Up and down it goes beyond the wires that go up and down there already.
     let beyond = |x: f32, outwards: f32, end: f32| {
         let mut places = (0..32).map(|step| (outwards * step as f32).mul_add(clearance, x));
@@ -1361,6 +1395,52 @@ pub fn round(
         lane,
         corner: clearance * 0.6,
     })
+}
+
+/// triq: whether a wire drawn as a curve from `from` to `to` would pass behind a node on its
+/// way: one that is neither the node it leaves nor the node it comes to.
+#[allow(clippy::too_many_arguments)]
+pub fn hidden(
+    frame_size: f32,
+    upscale: bool,
+    downscale: bool,
+    from: Pos2,
+    to: Pos2,
+    source: Rect,
+    target: Rect,
+    cards: &[Rect],
+) -> bool {
+    let frame_size = adjust_frame_size(frame_size, upscale, downscale, from, to);
+    let curve = wire_bezier_5(frame_size, from, to);
+    let others = || {
+        cards
+            .iter()
+            .filter(|card| **card != source && **card != target)
+    };
+    (1..32u8)
+        .map(|step| sample_bezier(&curve, f32::from(step) / 32.0))
+        .any(|at| others().any(|card| card.shrink(2.0).contains(at)))
+}
+
+/// triq: the way for a wire that goes forward, to an input to the right of its output, and
+/// would pass behind a node on its way: out to the right, across where no node lies under
+/// it, as near to the straight way as that is and beside the wires that go across there
+/// already, and in from the left. None, where there is no such place across.
+#[allow(clippy::cast_precision_loss)]
+pub fn past(
+    from: Pos2,
+    to: Pos2,
+    cards: &[Rect],
+    taken: &[(Pos2, Pos2)],
+    clearance: f32,
+) -> Option<Around> {
+    let middle = f32::midpoint(from.y, to.y);
+    let aside = (1..=32).flat_map(|step| [-(step as f32), step as f32]);
+    let lanes: Vec<f32> = std::iter::once(middle)
+        .chain(aside.map(|step| step.mul_add(clearance, middle)))
+        .collect();
+    let ends = (from.x + clearance, to.x - clearance);
+    chosen(from, to, ends, &lanes, cards, taken, clearance, true)
 }
 
 /// triq: the wire that is taken so: five stretches, level and upright in turn, with a rounded
@@ -1383,6 +1463,8 @@ fn wire_around(from: Pos2, to: Pos2, way: Around) -> AxisAlignedWire {
         (to.y - lane).abs() / 2.0,
         (right - left).abs() / 2.0,
     );
+    // Which way it goes across: to the left for a wire that goes back, which is -1.
+    let on = if left < right { -1.0 } else { 1.0 };
     let radii = [
         corner.min(right - from.x).min(rise),
         corner.min(rise).min(across),
@@ -1396,7 +1478,10 @@ fn wire_around(from: Pos2, to: Pos2, way: Around) -> AxisAlignedWire {
             pos2(right, from.y + first * radii[0]),
             pos2(right, lane - first * radii[1]),
         ),
-        (pos2(right - radii[1], lane), pos2(left + radii[2], lane)),
+        (
+            pos2(right + on * radii[1], lane),
+            pos2(left - on * radii[2], lane),
+        ),
         (
             pos2(left, lane + second * radii[2]),
             pos2(left, to.y - second * radii[3]),
@@ -1405,8 +1490,8 @@ fn wire_around(from: Pos2, to: Pos2, way: Around) -> AxisAlignedWire {
     ];
     let turn_centers = [
         pos2(right - radii[0], from.y + first * radii[0]),
-        pos2(right - radii[1], lane - first * radii[1]),
-        pos2(left + radii[2], lane + second * radii[2]),
+        pos2(right + on * radii[1], lane - first * radii[1]),
+        pos2(left - on * radii[2], lane + second * radii[2]),
         pos2(left + radii[3], to.y - second * radii[3]),
     ];
     AxisAlignedWire {
@@ -1779,11 +1864,17 @@ mod tests {
         assert!(!cards.into_iter().any(|card| behind(&way, from, to, card)));
         // Its stretch across runs on from the right of the one card to the left of the other.
         let wire = wire_around(from, to, way);
-        assert_eq!((wire.turns, wire.segments[0].0, wire.segments[4].1), (4, from, to));
+        assert_eq!(
+            (wire.turns, wire.segments[0].0, wire.segments[4].1),
+            (4, from, to)
+        );
         assert!(wire.segments[2].0.x < wire.segments[2].1.x);
         for turn in 0..4 {
-            let (before, after, centre) =
-                (wire.segments[turn].1, wire.segments[turn + 1].0, wire.turn_centers[turn]);
+            let (before, after, centre) = (
+                wire.segments[turn].1,
+                wire.segments[turn + 1].0,
+                wire.turn_centers[turn],
+            );
             let radius = wire.turn_radii[turn];
             assert!(((before - centre).length() - radius).abs() < 1e-3);
             assert!(((after - centre).length() - radius).abs() < 1e-3);
@@ -1794,11 +1885,24 @@ mod tests {
         let (low, low_to) = (pos2(100.0, 120.0), pos2(500.0, 120.0));
         let second = past(low, low_to, &cards, &taken, CLEAR).expect("a way past it");
         assert!((second.lane - way.lane).abs() >= CLEAR);
-        assert!(!cards.into_iter().any(|card| behind(&second, low, low_to, card)));
+        assert!(
+            !cards
+                .into_iter()
+                .any(|card| behind(&second, low, low_to, card))
+        );
 
         // With nothing between the two, the wire is hidden by nothing and stays a curve.
         let aside = Rect::from_min_max(pos2(250.0, 300.0), pos2(350.0, 400.0));
-        assert!(!hidden(30.0, false, true, from, to, source, target, &[source, aside, target]));
+        assert!(!hidden(
+            30.0,
+            false,
+            true,
+            from,
+            to,
+            source,
+            target,
+            &[source, aside, target]
+        ));
     }
 
     #[test]

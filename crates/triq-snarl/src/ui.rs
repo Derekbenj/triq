@@ -29,7 +29,7 @@ mod wire;
 use self::{
     pin::AnyPin,
     state::{NewWires, NodeState, RowHeights, SnarlState},
-    wire::{draw_wire, hit_wire, pick_wire_style, round, stretches},
+    wire::{draw_wire, hidden, hit_wire, past, pick_wire_style, round, stretches},
 };
 
 pub use self::{
@@ -456,9 +456,11 @@ pub struct SnarlStyle {
     )]
     pub wire_layer: Option<WireLayer>,
 
-    /// triq: whether a wire that goes back, from an output to an input that is not to the
-    /// right of it, is taken round the two nodes it is between. Drawn as the others it
-    /// passes behind both, and neither of its ends is seen.
+    /// triq: whether a wire that would pass behind a node is drawn of level and upright
+    /// stretches that keep clear of the nodes, where the others are curves. A wire that goes
+    /// back, from an output to an input that is not to the right of it, is taken round the
+    /// two nodes it is between: as a curve it passes behind both, and neither of its ends is
+    /// seen. A wire that goes forward with a node in its way is taken past that node.
     #[cfg_attr(
         feature = "serde",
         serde(skip_serializing_if = "Option::is_none", default)
@@ -1118,9 +1120,9 @@ where
     let mut hovered_wire_disconnect = false;
     let mut wire_shapes = Vec::new();
 
-    // triq: the ways of the wires that go back, each round the nodes it is between and clear
-    // of the wires that have their ways already. They are found in the same order every time,
-    // so that a wire keeps its way from one frame to the next.
+    // triq: the ways of the wires that are not drawn as curves, each clear of the nodes and of
+    // the wires that have their ways already. They are found in the same order every time, so
+    // that a wire keeps its way from one frame to the next.
     let mut ways = HashMap::new();
     if style.get_wires_go_round() {
         let clearance = style.get_pin_size(ui.style()) * 1.5;
@@ -1146,10 +1148,33 @@ where
             else {
                 continue;
             };
-            if let Some(way) = round(
-                from_r.pos, to_r.pos, *source, *target, &all_cards, &taken, clearance,
-            ) {
-                taken.extend(stretches(from_r.pos, to_r.pos, &way));
+            let (from, to) = (from_r.pos, to_r.pos);
+            // A wire that goes back is taken round its two nodes. One that goes forward is a
+            // curve, unless the curve would pass behind a node: then it is taken past that.
+            let behind_one = || {
+                let (upscale, downscale) = (
+                    style.get_upscale_wire_frame(),
+                    style.get_downscale_wire_frame(),
+                );
+                hidden(
+                    wire_frame_size,
+                    upscale,
+                    downscale,
+                    from,
+                    to,
+                    *source,
+                    *target,
+                    &all_cards,
+                )
+            };
+            let way =
+                round(from, to, *source, *target, &all_cards, &taken, clearance).or_else(|| {
+                    behind_one()
+                        .then(|| past(from, to, &all_cards, &taken, clearance))
+                        .flatten()
+                });
+            if let Some(way) = way {
+                taken.extend(stretches(from, to, &way));
                 ways.insert((wire.out_pin, wire.in_pin), way);
             }
         }
