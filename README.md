@@ -1195,18 +1195,9 @@ and Windows, Ctrl takes the place of `Cmd`; on a Mac it works as well.
   that are chosen. It need be on no chart, and nobody need look at it: it is read for the
   recording. Which are chosen is listed beside the recorder's button, each with a `×` that
   takes it out again. They are for the next recording: one that is on is as it was begun.
-- The recorder is a node: the workbench is a runtime itself, `workbench`, or `workbench2` beside
-  another, and `recorder` is its one node, whose settings are what the button and what is beside
-  it say. So a `triq` command tells it what the button is told, from a script or another shell:
-
-  ```sh
-  triq change workbench/recorder '{"recording": true, "name": "flight-3", "what": "all"}'
-  triq change workbench/recorder '{"what": "chosen", "chosen": ["bevy/view/image", "quadcopter/alpha.body/state"]}'
-  triq change workbench/recorder '{"recording": false}'
-  ```
-
-  Its output `written` says how many messages the recording has by now. What the runtimes
-  count of a connection, its rate and what it loses, is not in a recording: only what is sent.
+- The recorder is a node of the workbench's own, so that a `triq` command tells it what the
+  button is told: see [The recorder](#the-recorder). What the runtimes count of a connection,
+  its rate and what it loses, is not in a recording: only what is sent.
 - A chart ends at the present and moves on with every frame the window draws. A number from inside
   a message is drawn right up to the edge, as its message arrives. The runtimes' reports arrive a
   tenth of a second apart, so those lines end 0.15 s short of the edge and slide along evenly
@@ -1294,6 +1285,53 @@ While an output is open in the list or has a number on a chart, the workbench is
 readers: it takes one of the places the output has for inputs, and it never makes the sender wait.
 An output that does wait for its readers (`reliable_ms`) is not read at all. The history of a
 number is kept from the moment it is put on a chart.
+
+### The recorder
+
+The workbench is a runtime itself, called `workbench`, or `workbench2` beside another, and it
+has one node, `recorder`: the card with nothing wired to it that the graph shows when nothing
+else runs. It is a node for one reason. A node's settings can be changed by any program, so
+with the recorder's settings being what the `Record` button and the row beside it say,
+whatever changes a node's settings presses the button: the `triq` tool from a script or
+another shell, the command line of `triq serve`, or the workbench's own `Details`.
+
+```sh
+triq change workbench/recorder '{"recording": true, "name": "flight-3", "what": "all"}'
+triq change workbench/recorder '{"what": "chosen", "chosen": ["bevy/view/image", "quadcopter/alpha.body/state"]}'
+triq change workbench/recorder '{"recording": false}'
+```
+
+| Setting | What it is | To begin with |
+| --- | --- | --- |
+| `recording` | Whether it records: `true` begins a recording, and `false` ends it. | `false`, in every run |
+| `what` | Which topics are recorded, one of three: `"charts"`, those that have a number on a chart; `"all"`, every topic on the machine, each of which is then read; `"chosen"`, the outputs listed in `chosen`. | `"charts"` |
+| `chosen` | The outputs that are recorded when `what` is `"chosen"`, each by its name, `runtime/node/port`. `record this`, under an output in the list of numbers, puts it here. | none |
+| `folder` | Where recordings are put: each is a folder of its own in this one. | `~/triq-recordings` |
+| `name` | What the next recording is called. With none it is called by the time it begins, as `2026-11-28_21-54-03`; a name that is taken gets a number after it. | none |
+
+`what` says which of three ways of choosing is in force, and `chosen` is the list that one of
+the ways goes by. They are two settings so that the list is kept while another way is in
+force: everything is recorded for one flight, and the outputs that were chosen before are
+still chosen for the next. A change to what is recorded, or to where, is for the next
+recording: one that is on stays as it was begun. A setting that is misspelt is refused; and
+all of them but `recording` are remembered for the next run.
+
+**It has no input, and nothing is wired to it.** A wire carries messages of one type, and a
+recording holds any: the recorder reads each topic by its name, as bytes, as the list of
+numbers does, one reader more of the output. So what it records is said by name, in `what` and
+`chosen`, and not by wires.
+
+**Its one output, `written`,** is a `u64`: how many messages the recording that is on holds
+by now, sent whenever that has changed. Nothing needs to hear it, and mostly nothing does. It
+is there for whatever wants to know that a recording goes on without looking at the window:
+`triq watch` shows it sending for as long as messages are written, and it can be wired to a
+node of your own that takes a `u64`. It is also what makes the recorder a node at all: a
+node that its program runs itself is there for as long as it holds a port.
+
+- There is one recorder. Removed, it is made again as the button stands, and another of its
+  kind that is spawned is let go of at once.
+- Pausing its node does nothing to a recording: that is begun and ended by `recording`.
+- What a recording is, file by file, is under [Charts](#charts), at `Record`.
 
 `graph.rs` (the drawing as plain data: cards, pins, wires and groups),
 `draft.rs` (the changes a draft holds, as plain data), `colors.rs` (a colour
