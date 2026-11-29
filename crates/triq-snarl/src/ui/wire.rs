@@ -1277,10 +1277,11 @@ fn shares(one: (Pos2, Pos2), other: (Pos2, Pos2), apart: f32) -> bool {
 /// `clearance` how far the wire keeps from the two nodes and from those wires.
 ///
 /// With one node above the other it goes across between them: half way, or as near to that
-/// as no other node lies under it. With the two side by side, or for a wire from a node to
-/// itself, there is nothing between to go across in, and it goes round both: over them or
-/// under them, whichever is nearer its ends. No stretch of it is where a stretch of another
-/// wire is: it goes across beside the others, and up and down beyond them.
+/// as no other node lies under it. With the two side by side, for a wire from a node to
+/// itself, and where a node lies under every place between the two, it goes round both: over
+/// them or under them, whichever is nearer its ends, and over or under whatever else is in
+/// its way there. No stretch of it is where a stretch of another wire is: it goes across
+/// beside the others, and up and down beyond them.
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -1305,30 +1306,31 @@ pub fn round(
     } else {
         None
     };
-    // How far right and left it goes at the least, and how high it may go across: the places
-    // nearest to where it would go alone first.
-    let (right, left, lanes): (f32, f32, Vec<f32>) = if let Some((upper, lower)) = between {
+    // How high it may go across, the places nearest to where it would go alone first; and
+    // how far right and left it goes at the least. Between the two nodes, if it may:
+    if let Some((upper, lower)) = between {
         let middle = f32::midpoint(upper, lower);
         let steps = ((lower - upper) / clearance) as usize;
         let aside = (1..=steps).flat_map(|step| [-(step as f32), step as f32]);
         let beside = aside
             .map(|step| step.mul_add(clearance, middle))
             .filter(|lane| upper < *lane && *lane < lower);
-        (
-            from.x + clearance,
-            to.x - clearance,
-            std::iter::once(middle).chain(beside).collect(),
-        )
-    } else {
-        let over = source.top().min(target.top()) - clearance;
-        let under = source.bottom().max(target.bottom()) + clearance;
-        let far = |lane: &f32| (from.y - lane).abs() + (to.y - lane).abs();
-        let outwards = (0..32).map(|step| step as f32 * clearance);
-        let mut lanes: Vec<f32> = outwards.flat_map(|out| [over - out, under + out]).collect();
-        lanes.sort_by(|one, other| far(one).total_cmp(&far(other)));
-        let right = source.right().max(target.right()) + clearance;
-        (right, source.left().min(target.left()) - clearance, lanes)
-    };
+        let lanes: Vec<f32> = std::iter::once(middle).chain(beside).collect();
+        let ends = (from.x + clearance, to.x - clearance);
+        let way = chosen(from, to, ends, &lanes, cards, taken, clearance, true);
+        if way.is_some() {
+            return way;
+        }
+    }
+    // and round both, if not.
+    let over = source.top().min(target.top()) - clearance;
+    let under = source.bottom().max(target.bottom()) + clearance;
+    let far = |lane: &f32| (from.y - lane).abs() + (to.y - lane).abs();
+    let outwards = (0..32).map(|step| step as f32 * clearance);
+    let mut lanes: Vec<f32> = outwards.flat_map(|out| [over - out, under + out]).collect();
+    lanes.sort_by(|one, other| far(one).total_cmp(&far(other)));
+    let right = source.right().max(target.right()) + clearance;
+    let left = source.left().min(target.left()) - clearance;
     chosen(
         from,
         to,
@@ -1343,9 +1345,9 @@ pub fn round(
 
 /// triq: of the places a wire may go across, the first that no node lies under and that is
 /// not where another wire goes across; and how far right and left it goes up and down, which
-/// is beyond the wires that do so there already. Where every place across has a node under
-/// it, the wire takes the first that is no other wire's, unless it `must_be_clear`: then it
-/// has no way.
+/// is beyond the wires that do so there already, and for a wire that goes back beyond a node
+/// that it would pass behind there. Where every place across has a node under it, the wire
+/// takes the first that is no other wire's, unless it `must_be_clear`: then it has no way.
 #[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
 fn chosen(
     from: Pos2,
@@ -1382,11 +1384,20 @@ fn chosen(
             .find(free)
             .or(lanes.first().copied())?,
     };
-    // Up and down it goes beyond the wires that go up and down there already.
+    // Up and down it goes beyond the wires that go up and down there already. One that goes
+    // back does so beside nodes that may be wider than its own: it goes beyond those too.
+    let behind = |x: f32, end: f32| {
+        let beside =
+            |card: &Rect| card.left() - clearance / 2.0 < x && x < card.right() + clearance / 2.0;
+        let passed = |card: &Rect| card.top() < end.max(lane) && end.min(lane) < card.bottom();
+        left < right && cards.iter().any(|card| beside(card) && passed(card))
+    };
     let beyond = |x: f32, outwards: f32, end: f32| {
-        let mut places = (0..32).map(|step| (outwards * step as f32).mul_add(clearance, x));
-        places
-            .find(|x| !is_taken((pos2(*x, end), pos2(*x, lane))))
+        let places = || (0..32).map(|step| (outwards * step as f32).mul_add(clearance, x));
+        let free = |x: &f32| !is_taken((pos2(*x, end), pos2(*x, lane)));
+        places()
+            .find(|x| free(x) && !behind(*x, end))
+            .or_else(|| places().find(free))
             .unwrap_or(x)
     };
     Some(Around {
@@ -1420,6 +1431,15 @@ pub fn hidden(
     (1..32u8)
         .map(|step| sample_bezier(&curve, f32::from(step) / 32.0))
         .any(|at| others().any(|card| card.shrink(2.0).contains(at)))
+}
+
+/// triq: the stretch that a wire drawn as a curve from `from` to `to` is, where it goes
+/// forward with its two ends at one height, or nearer to that than wires keep from each
+/// other: such a curve is a level line, and no wire that is taken a way goes along it.
+pub fn level(from: Pos2, to: Pos2, clearance: f32) -> Option<(Pos2, Pos2)> {
+    let height = f32::midpoint(from.y, to.y);
+    (from.x < to.x && (from.y - to.y).abs() < clearance)
+        .then_some((pos2(from.x, height), pos2(to.x, height)))
 }
 
 /// triq: the way for a wire that goes forward, to an input to the right of its output, and
@@ -1860,6 +1880,22 @@ mod tests {
             (way.right, way.lane, way.left),
             (1457.0 + CLEAR, 100.0 - CLEAR, 50.0 - CLEAR)
         );
+        assert!(!cards.into_iter().any(|card| behind(&way, from, to, card)));
+    }
+
+    #[test]
+    fn a_wire_that_goes_back_goes_up_beyond_a_node_that_is_wider_than_its_own() {
+        // Two cards of a column, the upper wider than the lower, and a third up on the left.
+        // The wire from the lower to that goes across over the upper: up beside it, not behind it.
+        let (source, wider, target) = (
+            Rect::from_min_max(pos2(500.0, 460.0), pos2(700.0, 560.0)),
+            Rect::from_min_max(pos2(500.0, 300.0), pos2(900.0, 400.0)),
+            Rect::from_min_max(pos2(50.0, 100.0), pos2(300.0, 200.0)),
+        );
+        let (from, to) = (pos2(700.0, 500.0), pos2(50.0, 150.0));
+        let cards = [source, wider, target];
+        let way = round(from, to, source, target, &cards, &[], CLEAR).expect("it goes back");
+        assert!(way.lane < 300.0 && way.right > 900.0, "{way:?}");
         assert!(!cards.into_iter().any(|card| behind(&way, from, to, card)));
     }
 

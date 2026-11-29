@@ -29,7 +29,7 @@ mod wire;
 use self::{
     pin::AnyPin,
     state::{NewWires, NodeState, RowHeights, SnarlState},
-    wire::{draw_wire, hidden, hit_wire, past, pick_wire_style, round, stretches},
+    wire::{draw_wire, hidden, hit_wire, level, past, pick_wire_style, round, stretches},
 };
 
 pub use self::{
@@ -1151,40 +1151,48 @@ where
                 wire.in_pin.input,
             )
         });
-        let mut taken = Vec::new();
-        for wire in wires {
-            let (Some(from_r), Some(to_r)) =
-                (output_info.get(&wire.out_pin), input_info.get(&wire.in_pin))
-            else {
-                continue;
-            };
-            let (Some(source), Some(target)) =
-                (cards.get(&wire.out_pin.node), cards.get(&wire.in_pin.node))
-            else {
-                continue;
-            };
-            let (from, to) = (from_r.pos, to_r.pos);
+        // Each with its two ends and the two nodes it is between.
+        let wires: Vec<_> = wires
+            .into_iter()
+            .filter_map(|wire| {
+                let from = output_info.get(&wire.out_pin)?.pos;
+                let to = input_info.get(&wire.in_pin)?.pos;
+                let source = *cards.get(&wire.out_pin.node)?;
+                let target = *cards.get(&wire.in_pin.node)?;
+                Some((wire, from, to, source, target))
+            })
+            .collect();
+        // Whether the curve of a wire that goes forward would pass behind a node.
+        let behind_one = |from: Pos2, to: Pos2, source: Rect, target: Rect| {
+            let (upscale, downscale) = (
+                style.get_upscale_wire_frame(),
+                style.get_downscale_wire_frame(),
+            );
+            hidden(
+                wire_frame_size,
+                upscale,
+                downscale,
+                from,
+                to,
+                source,
+                target,
+                &all_cards,
+            )
+        };
+        // A curve that is level is in the way of the others as a stretch is: they keep clear
+        // of it, whichever of them is first.
+        let curves = wires.iter().filter(|(_, from, to, source, target)| {
+            to.x - from.x >= 2.0 * clearance && !behind_one(*from, *to, *source, *target)
+        });
+        let mut taken: Vec<(Pos2, Pos2)> = curves
+            .filter_map(|(_, from, to, _, _)| level(*from, *to, clearance))
+            .collect();
+        for (wire, from, to, source, target) in wires {
             // A wire that goes back is taken round its two nodes. One that goes forward is a
             // curve, unless the curve would pass behind a node: then it is taken past that.
-            let behind_one = || {
-                let (upscale, downscale) = (
-                    style.get_upscale_wire_frame(),
-                    style.get_downscale_wire_frame(),
-                );
-                hidden(
-                    wire_frame_size,
-                    upscale,
-                    downscale,
-                    from,
-                    to,
-                    *source,
-                    *target,
-                    &all_cards,
-                )
-            };
             let way =
-                round(from, to, *source, *target, &all_cards, &taken, clearance).or_else(|| {
-                    behind_one()
+                round(from, to, source, target, &all_cards, &taken, clearance).or_else(|| {
+                    behind_one(from, to, source, target)
                         .then(|| past(from, to, &all_cards, &taken, clearance))
                         .flatten()
                 });
