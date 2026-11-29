@@ -32,8 +32,8 @@ const REFRESH: Duration = Duration::from_millis(100);
 /// there is: with fifty outputs running, as long as there is between two readings.
 const LOOKED_OVER: Duration = Duration::from_secs(2);
 /// How often the rates beside the pins are worked out again. Changing ten
-/// times a second they would be hard to read. They are counted over the
-/// last few seconds: see [`triq::Rates`].
+/// times a second they would be hard to read. Each is counted from one
+/// working out to the next: see [`triq::Rates`].
 const RATES: Duration = Duration::from_millis(500);
 
 /// Something the user asked for. Each becomes one request to the runtime that owns the node.
@@ -99,7 +99,7 @@ pub struct Feed {
 struct Shared {
     inventories: Mutex<Arc<Vec<Inventory>>>,
     /// Samples per second through each port, by `runtime/node/port`.
-    rates: Mutex<Arc<BTreeMap<String, f64>>>,
+    rates: Mutex<Arc<BTreeMap<String, triq::Rate>>>,
     history: Mutex<History>,
     /// The most recent request that failed, and why.
     problem: Mutex<Option<String>>,
@@ -213,7 +213,7 @@ impl Feed {
     }
 
     /// Samples per second through each port, by `runtime/node/port`, over the last half second or so.
-    pub fn rates(&self) -> Arc<BTreeMap<String, f64>> {
+    pub fn rates(&self) -> Arc<BTreeMap<String, triq::Rate>> {
         self.shared.rates.lock().unwrap().clone()
     }
 

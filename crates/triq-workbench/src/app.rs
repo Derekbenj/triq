@@ -224,7 +224,7 @@ impl Asking<'_> {
 }
 
 /// Samples per second through each port, by `runtime/node/port`.
-type Rates = BTreeMap<String, f64>;
+type Rates = BTreeMap<String, triq::Rate>;
 
 impl Workbench {
     pub fn new(feed: Feed) -> Self {

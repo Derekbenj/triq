@@ -5,10 +5,13 @@
 //! each of its connections and outputs; two readings of them give what happened between.
 //! The machine may be read many times a second, and every reading makes a
 //! point. A rate is taken over the half second before it, and timed by when
-//! the samples were sent, so that a steady stream draws a steady line.
+//! the samples were sent, so that a steady stream draws a steady line. One
+//! whose samples are further apart than that keeps its rate from one to the
+//! next, and draws a level line too: see [`triq::Counter`].
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
-use triq::{Inventory, Reading, seconds_between};
+use std::time::Duration;
+use triq::{Counter, Inventory, Reading, seconds_between};
 
 /// An input and one output it hears. Both are `runtime/node/port`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -22,7 +25,8 @@ pub struct Connection {
 pub struct Point {
     /// When the reading was taken: seconds since 1970, by the clock of the runtime that owns the input.
     pub at: f64,
-    /// Samples received per second over the half second before, timed by when they were sent.
+    /// Samples received per second over the half second before, timed by when they were sent;
+    /// and the rate it had, where its samples are further apart than that.
     pub rate: f64,
     /// Samples lost per second, over the same time: sent, and gone before the input read them.
     pub lost: f64,
@@ -84,6 +88,8 @@ struct Trace {
     /// The latest readings, back to the one the next rate is counted from.
     /// Empty when the connection or the output was not there at the last reading.
     recent: VecDeque<Counters>,
+    /// How fast samples pass, as the rates beside the pins are worked out.
+    rate: Counter,
     points: VecDeque<Point>,
 }
 
@@ -107,18 +113,19 @@ impl Trace {
             before.pid == now.pid && before.passed.taken_ns < taken_ns && before.passed.count <= count
         };
         if !self.recent.back().is_some_and(follows) {
-            self.recent.clear();
+            (self.recent, self.rate) = Default::default();
         }
         // Count from the newest reading that is half a second old, or the oldest there is.
         let old_enough = |before: &Counters| taken_ns - before.passed.taken_ns >= History::SPAN;
         while self.recent.len() > 1 && old_enough(&self.recent[1]) {
             self.recent.pop_front();
         }
-        if let Some(before) = self.recent.front() {
+        let rate = self.rate.take(now.passed, Duration::from_nanos(History::SPAN));
+        if let (Some(before), Some(rate)) = (self.recent.front(), rate) {
             let seconds = seconds_between(&before.passed, &now.passed);
             self.points.push_back(Point {
                 at: taken_ns as f64 / 1e9,
-                rate: (count - before.passed.count) as f64 / seconds,
+                rate: rate.per_second,
                 lost: now.lost.saturating_sub(before.lost) as f64 / seconds,
                 gap: gap_us as f64 / 1000.0,
                 latency: latency_us as f64 / 1000.0,
@@ -132,7 +139,7 @@ impl Trace {
     /// left to keep it for.
     fn keep(&mut self, there: bool, oldest: f64) -> bool {
         if !there {
-            self.recent.clear();
+            (self.recent, self.rate) = Default::default();
         }
         while self.points.front().is_some_and(|point| point.at < oldest) {
             self.points.pop_front();

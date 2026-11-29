@@ -456,13 +456,11 @@ fn port(spec: &PortSpec) -> String {
 }
 
 /// How fast data is passing through a port, such as `120/s`, or `0/s` when
-/// none is; nothing for a port so new that it is not known yet.
+/// none is; nothing for a port so new that it is not known yet. It is written
+/// as the tool writes it, without for how long nothing came: beside a pin
+/// there is room for the rate, and a card would change its width with more.
 pub(super) fn rate(rates: &Rates, name: &str) -> String {
-    match rates.get(name) {
-        Some(rate) if *rate >= 10.0 || *rate == 0.0 => format!("{rate:.0}/s"),
-        Some(rate) => format!("{rate:.1}/s"),
-        None => String::new(),
-    }
+    rates.get(name).map_or(String::new(), |rate| triq::Rate { silent: None, ..*rate }.to_string())
 }
 
 fn state(state: &NodeState) -> String {
