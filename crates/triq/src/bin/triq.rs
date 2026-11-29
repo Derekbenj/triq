@@ -40,7 +40,7 @@ a pattern is a regular expression, looked for in each node's name as runtime/nod
 group: 'alpha|bravo' is every node that has alpha or bravo in one of those";
 
 /// How fast samples pass through each port, by `runtime/node/port`.
-type Passing = BTreeMap<String, f64>;
+type Passing = BTreeMap<String, triq::Rate>;
 
 /// What the tool does itself. A program is never run in the place of one of these.
 const COMMANDS: [&str; 17] = [
@@ -211,8 +211,7 @@ fn machine(only: Option<&Regex>) -> triq::Result<Vec<Inventory>> {
 }
 
 /// Redraw the list when a runtime says it changed, and once a second for the counters. From
-/// the second look at the machine on, each port has how fast samples pass through it, counted
-/// over the last few seconds.
+/// the second look at the machine on, each port has how fast samples pass through it.
 fn watch(only: Option<&Regex>) -> triq::Result {
     let (watch, mut rates) = (Watch::new()?, triq::Rates::default());
     loop {
@@ -340,13 +339,9 @@ fn port(spec: &PortSpec) -> String {
     format!("{direction} {}: {}", spec.name, spec.message)
 }
 
-/// How fast samples pass through a port, to be written after what is said of it: `, 120/s`.
-/// Nothing for a port whose rate is not known: after one look at the machine, and when the
-/// port is new.
+/// How fast samples pass through a port, to be written after what is said of it: `, 120/s`,
+/// and for a port whose next sample is late, `, 0.33/s (0 for 5 s)`. Nothing for a port that
+/// has no rate yet.
 fn rate(rates: &Passing, port: &str) -> String {
-    match rates.get(port) {
-        Some(rate) if *rate >= 10.0 || *rate == 0.0 => format!(", {rate:.0}/s"),
-        Some(rate) => format!(", {rate:.1}/s"),
-        None => String::new(),
-    }
+    rates.get(port).map_or(String::new(), |rate| format!(", {rate}"))
 }
