@@ -12,7 +12,17 @@
   that: it asks iceoryx2 to take the program out of the service, which removes the service if
   no program holds it and leaves it as it is if one does, and makes it anew. It costs the
   second that iceoryx2 waits before it refuses, once. A service that a program was *making* as
-  it ended is not got past.
+  it ended is not got past so: `triq mend`, next, clears that one away.
+- **`triq mend` clears away what programs left unfinished as they ended.** A program that is
+  killed in the instant it makes a service leaves the file that was to describe it, with
+  nothing in it. iceoryx2 takes that for a service that will be finished yet, and has no way
+  to remove it: a runtime that needs the service failed with `HangsInCreation` until the file
+  was deleted by hand. It still fails, and now says that `triq mend` clears the file away.
+  The command, and `triq::mend()` for a program, clears away every service on the machine
+  that a program left unfinished, one it was making and one it was removing, and says which.
+  It looks twice, a second apart, so that nothing a program is at this moment is touched, and
+  leaves every service that some program holds. It is on the cheat sheet of `triq serve`, on
+  the page and in the terminal, under `Mend`.
 - **A rate is counted over the last three seconds.** The tool, `triq-serve` and the workbench
   counted a rate from one look at the machine to the next, half a second or a second on, so a
   port that sends once a second read 1 and 0 in turn. They keep a `triq::Rates` now, which is

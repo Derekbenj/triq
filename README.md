@@ -382,6 +382,24 @@ iceoryx2 waits for whoever may still be at it. So a runtime whose name was left 
 starts a second late, once; and so does the first to start when it was the service on which
 every runtime says that it changed.
 
+A service that a program was in the middle of *making* as it ended is not got past so. That
+takes a program killed in a far shorter instant, and has only been seen by forcing it. Of such
+a service there is only the file that was to describe it, with nothing in it, and a runtime
+that needs the service does not start: it is refused with `HangsInCreation`, and says what
+clears the file away, which is `triq mend`.
+
+```sh
+triq mend    # cleared /tmp/iceoryx2/services/iox2_8fc1….service, or: nothing was left unfinished
+```
+
+`triq mend` clears away every service on the machine that a program left unfinished as it
+ended, one it was making and one it was removing, and prints each: a service by its name,
+and one that was still being made, which has none yet, by its file. It looks twice, a second
+apart, and clears away what was unfinished both times, so that nothing a program is at this
+moment is touched; and a service that some program holds is left as it is. So it can be run
+while everything runs. `triq::mend()` is the same for a program of your own, and the command
+is on the cheat sheet of `triq serve`, on the page and in the terminal.
+
 The `triq` command-line tool does the same from a terminal. Install it with
 `cargo install triq`; on macOS, add `--locked --git https://github.com/Derekbenj/triq`,
 which builds it on the fork. Its commands:
@@ -398,6 +416,7 @@ triq set robot/filter_2 '{"alpha":0.1}'      # replace them all: what is left ou
 triq group robot/filter_2 sensing   # put it in a group; without a name, in none
 triq fields robot/imu/pose          # the numbers inside what an output sends
 triq pause | resume | remove robot/filter_2
+triq mend                           # clear away what programs left unfinished as they ended
 triq workbench                      # run the program triq-workbench
 ```
 
@@ -1361,10 +1380,10 @@ of a message.
 | `control.rs`, `remote.rs` | 548 | requests between programs, discovery, change announcements |
 | `inventory.rs`, `error.rs`, `raw.rs`, `lib.rs` | 457 | report types, what a change makes of settings, the error type, iceoryx2 type names |
 | `rates.rs` | 129 | how fast samples pass through each port, from the reports of the machine of late |
-| `unfinished.rs` | 71 | getting past a service that a program was removing as it ended |
+| `unfinished.rs` | 152 | getting past a service that a program was removing as it ended, and clearing away one that a program was making |
 | `programs.rs` | 124 | the programs of triq on the machine, and the folders registered to hold them |
 
-About 4,130 lines including comments, plus the derive macros (108) and the command-line tool (341).
+About 4,210 lines including comments, plus the derive macros (108) and the command-line tool (352).
 Tests are in `crates/triq/tests`, one file per subject.
 
 ## Measurements
@@ -1428,10 +1447,9 @@ cargo run --release -p triq-bench -- mesh --groups 3 --threads 10 --seconds 60 [
 - Anything across the network.
 - Linux and Windows: see [Platforms](#platforms).
 - Requests are served one at a time, so a slow `Node::new` delays other requests to that runtime.
-- A program that is killed in the instant it *makes* a service leaves an empty file that stands
-  in the way of that service: a runtime that needs it fails with `HangsInCreation`, until the
-  empty file is deleted from `/tmp/iceoryx2/services`. (One killed while it removes a service is
-  got past: see "From another program".)
+- A program that is killed in the instant it *makes* a service leaves a file that stands in
+  the way of that service until `triq mend` is run: triq does not clear that one away by
+  itself. (One killed while it removes a service is got past: see "From another program".)
 
 ## Build and test
 
